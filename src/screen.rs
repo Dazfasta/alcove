@@ -110,6 +110,15 @@ impl Caster {
 }
 impl Drop for Caster { fn drop(&mut self) { self.stop() } }
 
+/// When the screen itself goes away (logging out), GTK ends the app from the main thread. The thread that draws streams does not wait for that:
+/// it tries again without a pause and writes a line each time, for ever if the main thread is stuck. So it ends the app by itself.
+/// Only when the connection is truly gone; a line that is full for a moment gives the same words.
+fn end_with_the_screen() {
+    unsafe extern "C" { fn gdk_wayland_display_get_wl_display(d: *mut std::ffi::c_void) -> *mut std::ffi::c_void; fn wl_display_get_error(d: *mut std::ffi::c_void) -> i32; fn _exit(code: i32) -> !; }
+    let Some(d) = gdk::Display::default().filter(|d| d.type_().name() == "GdkWaylandDisplay") else { return }; let wl = unsafe { gdk_wayland_display_get_wl_display(glib::translate::ToGlibPtr::<*mut gdk::ffi::GdkDisplay>::to_glib_none(&d).0.cast()) } as usize; if wl == 0 { return }
+    glib::log_set_handler(Some("GStreamer-GL"), glib::LogLevels::LEVEL_CRITICAL, false, false, move |domain, level, text| { if unsafe { wl_display_get_error(wl as *mut _) } != 0 { eprintln!("alcove: the screen is gone"); unsafe { _exit(1) } } glib::log_default_handler(domain, level, Some(text)) });
+}
+
 /// The friend's stream. Unpacked by the graphics card where there is one, and drawn without a detour.
 pub struct Viewer { run: RefCell<Option<Run>>, film: Film, shown: Arc<AtomicU32>, ever: Arc<AtomicBool>, size: Arc<Mutex<(i32, i32)>>, pub way: Cell<&'static str> }
 /// Ways to unpack, best first: straight from the card to the window, by way of memory, and without a card.
@@ -117,7 +126,7 @@ const READERS: [(&str, &str); 9] = [("nvh264dec max-display-delay=0", "glupload 
 impl Viewer {
     pub fn new(film: Film) -> Rc<Self> { Rc::new(Viewer { run: RefCell::default(), film, shown: Default::default(), ever: Default::default(), size: Default::default(), way: Cell::new("") }) }
     /// Opens the eye. `show` gets the picture to put in the window. A way that fails before anything was seen makes room for the next.
-    pub fn start(self: &Rc<Self>, show: Rc<dyn Fn(gdk::Paintable)>, wrong: Rc<dyn Fn(String)>) { self.stop(); if let Err(e) = gst::init() { return wrong(e.to_string()) } static ONE: std::sync::Once = std::sync::Once::new(); ONE.call_once(|| { let _ = gst_gtk::plugin_register_static(); }); *self.size.lock().unwrap() = (0, 0); self.attempt(0, show, wrong) }
+    pub fn start(self: &Rc<Self>, show: Rc<dyn Fn(gdk::Paintable)>, wrong: Rc<dyn Fn(String)>) { self.stop(); if let Err(e) = gst::init() { return wrong(e.to_string()) } static ONE: std::sync::Once = std::sync::Once::new(); ONE.call_once(|| { let _ = gst_gtk::plugin_register_static(); end_with_the_screen() }); *self.size.lock().unwrap() = (0, 0); self.attempt(0, show, wrong) }
     fn attempt(self: &Rc<Self>, from: usize, show: Rc<dyn Fn(gdk::Paintable)>, wrong: Rc<dyn Fn(String)>) {
         self.stop(); self.shown.store(0, Ordering::Relaxed); let only = std::env::var("ALCOVE_READER").ok().and_then(|x| x.parse::<usize>().ok());
         for (i, (r, conv)) in READERS.iter().enumerate().skip(from).filter(|(i, r)| only.is_none_or(|o| o == *i) && gst::ElementFactory::find(r.0.split(' ').next().unwrap()).is_some()) {
