@@ -1,5 +1,5 @@
 //! All of it together, running in its own thread beside the window. The window sends `Do`, and hears `News`.
-use crate::{Result, keys::{Code, Me, Secret, compare}, link::{Friend, Link, Setup, Step, has_voice}, place::Side, store::{Buddy, Self_, Store}, talk::{Change, File, Hash, Id, LONGEST, Msg, Op, Talk}};
+use crate::{Result, keys::{Code, Me, Secret, compare}, film::{Film, Shot}, link::{Friend, Link, Setup, Step, speaks}, place::Side, store::{Buddy, Self_, Store}, talk::{Change, File, Hash, Id, LONGEST, Msg, Op, Talk}};
 use quinn::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
@@ -7,17 +7,20 @@ use tokio::{sync::{mpsc, watch}, time::{sleep, timeout}};
 
 pub const BIGGEST: u64 = 100 << 20;
 #[derive(Debug, Clone)]
-pub enum Do { Name(String), Color(u8), Invite, Join(Code), Stop, Compared(bool), Forget, Say { room: u8, text: String, answers: Option<Id> }, Send { room: u8, name: String, bytes: Arc<Vec<u8>>, picture: bool }, Edit(Id, String), Delete(Id), Like(Id, String), Typing(bool), Want(Hash), Call(CallState), Quit }
+pub enum Do { Name(String), Color(u8), Invite, Join(Code), Stop, Compared(bool), Forget, Say { room: u8, text: String, answers: Option<Id> }, Send { room: u8, name: String, bytes: Arc<Vec<u8>>, picture: bool }, Edit(Id, String), Delete(Id), Like(Id, String), Typing(bool), Want(Hash), Call(CallState), Show(Option<Show>), Watch(Option<u32>), Quit }
+/// What somebody streams. Nothing is sent until the friend wants to watch.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Show { pub height: u32, pub fps: u32, pub sound: bool }
 /// Who sits in the lounge, and what they share. `music` is what they are playing for both.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CallState { pub inside: bool, pub muted: bool, pub music: Option<String> }
 #[derive(Debug, Clone)]
 pub enum News {
     Ready { name: String, color: u8, friend: Option<(String, String, bool)>, msgs: Vec<Msg>, delivered: u64, keyring: bool, code: Option<(String, bool)> }, Broken(String),
-    Code(String), Dot(Step), Away, Friend { name: String, number: String, compared: bool }, Changed(Change, Option<Msg>), Delivered(u64), Typing(bool), Seen(Option<String>), File(Hash, Arc<Vec<u8>>), Progress(Hash, f64), TooBig, Call(CallState), Old, Ping(u32),
+    Code(String), Dot(Step), Away, Friend { name: String, number: String, compared: bool }, Changed(Change, Option<Msg>), Delivered(u64), Typing(bool), Seen(Option<String>), File(Hash, Arc<Vec<u8>>), Progress(Hash, f64), TooBig, Call(CallState), Old, Ping(u32), Show(Option<Show>), Watch(Option<u32>), Key, CanStream(bool),
 }
 #[derive(Serialize, Deserialize, Debug)]
-enum Frame { Hello { name: String, have: u64, secret: Hash }, Pair { name: String }, Op { nr: u64, op: Op }, Have(u64), Typing(bool), Want(Hash), Name(String), Call(CallState) }
+enum Frame { Hello { name: String, have: u64, secret: Hash }, Pair { name: String }, Op { nr: u64, op: Op }, Have(u64), Typing(bool), Want(Hash), Name(String), Call(CallState), Show(Option<Show>), Watch(Option<u32>), Key }
 const FRAME: usize = 64 << 10;
 
 async fn put(s: &mut SendStream, f: &Frame) -> Result<()> { let b = postcard::to_allocvec(f)?; s.write_all(&(b.len() as u32).to_le_bytes()).await?; s.write_all(&b).await?; Ok(()) }
@@ -31,7 +34,7 @@ impl Drop for Node { fn drop(&mut self) { let _ = self.tell.send(Do::Quit); if l
 type Ear = Box<dyn Fn(&[u8]) + Send + Sync>;
 /// The short way for sound: no queue, no waiting. What is lost is lost, as it has to be when people talk.
 #[derive(Clone, Default)]
-pub struct Air { conn: Arc<Mutex<Option<Connection>>>, ear: Arc<Mutex<Option<Ear>>> }
+pub struct Air { conn: Arc<Mutex<Option<Connection>>>, ear: Arc<Mutex<Option<Ear>>>, pub film: Film }
 impl Air {
     pub fn send(&self, b: Vec<u8>) { if let Some(c) = &*self.conn.lock().unwrap() { let _ = c.send_datagram(b.into()); } }
     pub fn listen(&self, f: Option<Ear>) { *self.ear.lock().unwrap() = f }
@@ -45,7 +48,7 @@ impl Node {
     }
 }
 
-struct Room { store: Store, me: Mutex<Self_>, talk: Mutex<Talk>, out: async_channel::Sender<News>, fresh: watch::Sender<u64>, wanted: Mutex<HashSet<Hash>>, end: Mutex<Option<quinn::Endpoint>>, air: Air, call: Mutex<CallState> }
+struct Room { store: Store, me: Mutex<Self_>, talk: Mutex<Talk>, out: async_channel::Sender<News>, fresh: watch::Sender<u64>, wanted: Mutex<HashSet<Hash>>, end: Mutex<Option<quinn::Endpoint>>, air: Air, call: Mutex<CallState>, show: Mutex<Option<Show>> }
 impl Room {
     fn say(&self, n: News) { let _ = self.out.try_send(n); }
     fn save(&self) { let m = self.me.lock().unwrap().clone(); if let Err(e) = self.store.save(&m) { self.say(News::Broken(e.to_string())) } }
@@ -61,7 +64,7 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
     let key = Me::from_seed(me.seed)?; let friend = me.buddy.as_ref().map(|b| (b.name.clone(), compare(&key.public(), &b.who), b.compared));
     let waiting = if me.buddy.is_none() { store.code() } else { None };
     out.send(News::Ready { name: me.name.clone(), color: me.color, friend, msgs: talk.msgs.clone(), delivered: 0, keyring: store.in_keyring, code: waiting.as_ref().map(|c| (c.0.to_string(), c.1)) }).await?;
-    let room = Arc::new(Room { store, me: me.into(), talk: talk.into(), out, fresh: watch::channel(0).0, wanted: Default::default(), end: Default::default(), air, call: Default::default() });
+    let room = Arc::new(Room { store, me: me.into(), talk: talk.into(), out, fresh: watch::channel(0).0, wanted: Default::default(), end: Default::default(), air, call: Default::default(), show: Default::default() }); room.air.film.here();
     let (live, _) = tokio::sync::broadcast::channel::<Arc<Frame>>(64); let mut code: Option<(Code, Side)> = waiting.map(|(c, made)| (c, if made { Side::A } else { Side::B })); let mut work: Option<tokio::task::JoinHandle<()>> = None;
     let begin = |code: Option<(Code, Side)>, old: Option<tokio::task::JoinHandle<()>>| { let (room, live, key, setup) = (room.clone(), live.clone(), key.clone(), o.setup); tokio::spawn(async move { if let Some(w) = old { w.abort(); let _ = w.await; } keep_going(room, live, key, setup, code).await }) };
     if room.me.lock().unwrap().buddy.is_some() || code.is_some() { work = Some(begin(code.clone(), None)) }
@@ -72,6 +75,8 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
             Do::Invite => { let c = Code::new(); room.store.keep_code(Some(&(c.clone(), true)))?; room.say(News::Code(c.to_string())); code = Some((c, Side::A)); work = Some(begin(code.clone(), work.take())) }
             Do::Join(c) => { room.store.keep_code(Some(&(c.clone(), false)))?; code = Some((c, Side::B)); work = Some(begin(code.clone(), work.take())) }
             Do::Call(c) => { *room.call.lock().unwrap() = c.clone(); let _ = live.send(Arc::new(Frame::Call(c))); }
+            Do::Show(s) => { *room.show.lock().unwrap() = s.clone(); let _ = live.send(Arc::new(Frame::Show(s))); }
+            Do::Watch(h) => { let _ = live.send(Arc::new(Frame::Watch(h))); }
             Do::Stop => if room.store.keep_code(None).is_ok() && code.take().is_some() && let Some(w) = work.take() { let has = room.me.lock().unwrap().buddy.is_some(); if has { work = Some(w) } else { w.abort() } },
             Do::Compared(y) => { if let Some(b) = &mut room.me.lock().unwrap().buddy { b.compared = y } room.save() }
             Do::Forget => { if let Some(w) = work.take() { w.abort(); let _ = w.await; } room.me.lock().unwrap().buddy = None; room.save(); let mut t = room.talk.lock().unwrap(); *t = Talk::default(); room.store.rewrite(&t)?; room.store.tidy(&t); drop(t); room.say(News::Away) }
@@ -96,7 +101,7 @@ async fn keep_going(room: Arc<Room>, live: tokio::sync::broadcast::Sender<Arc<Fr
             let (l, r) = (link.clone(), room.clone()); let _eye = Drop_(tokio::spawn(async move { loop { sleep(Duration::from_secs(6)).await; r.say(News::Seen(l.seen_as().await.map(|a| a.ip().to_string()))); sleep(Duration::from_secs(60)).await } }));
             loop {
                 let f = match room.me.lock().unwrap().buddy.clone() { Some(b) => b.friend(), None => { let (c, side) = code.clone().ok_or("nobody to look for")?; Friend { secrets: vec![c.secret()], side, who: None } } };
-                let r = room.clone(); let (c, who) = link.meet(&f, move |s| r.say(News::Dot(s))).await?; let e = session(&room, &live, &key, c.clone(), who, code.as_ref()).await; c.close(0u32.into(), b""); *room.air.conn.lock().unwrap() = None; room.say(News::Typing(false)); room.say(News::Call(CallState::default())); room.say(News::Away); if e.is_err() { sleep(Duration::from_millis(400)).await }
+                let r = room.clone(); let (c, who) = link.meet(&f, move |s| r.say(News::Dot(s))).await?; let e = session(&room, &live, &key, c.clone(), who, code.as_ref()).await; c.close(0u32.into(), b""); *room.air.conn.lock().unwrap() = None; room.air.film.connect(None); room.say(News::Typing(false)); room.say(News::Call(CallState::default())); room.say(News::Show(None)); room.say(News::Watch(None)); room.say(News::Away); if e.is_err() { sleep(Duration::from_millis(400)).await }
             }
             #[allow(unreachable_code)] Ok::<(), crate::Error>(()) };
         // should anything in there fail badly, only this part starts again
@@ -115,8 +120,8 @@ async fn session(room: &Arc<Room>, live: &tokio::sync::broadcast::Sender<Arc<Fra
     let hello = |room: &Room| Frame::Hello { name: name.clone(), have: room.talk.lock().unwrap().theirs.len() as u64, secret: room.me.lock().unwrap().buddy.as_ref().map_or([0; 32], |b| tag(&b.secret)) };
     let mut greeted = known; if known { put(&mut s, &hello(room)).await?; }
     let (into, mut frames) = mpsc::channel::<Frame>(64); let _ear = Drop_(tokio::spawn(async move { while let Ok(f) = get(&mut r).await { if into.send(f).await.is_err() { return } } }));
-    let (r2, c2) = (room.clone(), c.clone()); let _files = Drop_(tokio::spawn(async move { while let Ok(x) = c2.accept_uni().await { let r = r2.clone(); tokio::spawn(async move { let _ = take_file(&r, x).await; }); } }));
-    let new = has_voice(&c); if new { *room.air.conn.lock().unwrap() = Some(c.clone()); } else { room.say(News::Old) }
+    let (r2, c2) = (room.clone(), c.clone()); let _files = Drop_(tokio::spawn(async move { while let Ok(x) = c2.accept_uni().await { let r = r2.clone(); tokio::spawn(async move { let mut x = x; let mut h = [0; 32]; if x.read_exact(&mut h).await.is_err() { return } if Shot::is(&h) { r.air.film.take(h, x).await } else { let _ = take_file(&r, h, x).await; } }); } }));
+    let level = speaks(&c); let new = level >= 2; room.say(News::CanStream(level >= 3)); if level >= 3 { room.air.film.connect(Some(c.clone())) } if new { *room.air.conn.lock().unwrap() = Some(c.clone()); } else { room.say(News::Old) }
     let (r3, c3) = (room.clone(), c.clone()); let _air = Drop_(tokio::spawn(async move { while let Ok(b) = c3.read_datagram().await { if let Some(f) = &*r3.air.ear.lock().unwrap() { f(&b) } } }));
     let mut tick = tokio::time::interval(Duration::from_secs(3)); let hello_by = tokio::time::Instant::now() + Duration::from_secs(12); let mut sent: Option<usize> = None;       // how far into my list the friend has come, once they told me
     loop {
@@ -131,20 +136,24 @@ async fn session(room: &Arc<Room>, live: &tokio::sync::broadcast::Sender<Arc<Fra
                 }
                 Frame::Hello { name: n, have, secret } => {
                     let n = tidy_name(&n); let mut changed = false; { let mut m = room.me.lock().unwrap(); if let Some(b) = &mut m.buddy { if b.name != n { b.name = n.clone(); changed = true } if tag(&b.secret) == secret && b.old.take().is_some() { changed = true } } } if changed { room.save() }
-                    let compared = room.me.lock().unwrap().buddy.as_ref().is_some_and(|b| b.compared); room.say(News::Friend { name: n, number: number.clone(), compared }); let len = room.talk.lock().unwrap().mine.len() as u64; if have > len { return Err("the friend has more than I ever said".into()) } sent = Some(have as usize); room.say(News::Delivered(have)); let _ = room.store.keep_code(None); let call = room.call.lock().unwrap().clone(); if new && call != CallState::default() { put(&mut s, &Frame::Call(call)).await?; } if !greeted { put(&mut s, &hello(room)).await?; greeted = true }
+                    let compared = room.me.lock().unwrap().buddy.as_ref().is_some_and(|b| b.compared); room.say(News::Friend { name: n, number: number.clone(), compared }); let len = room.talk.lock().unwrap().mine.len() as u64; if have > len { return Err("the friend has more than I ever said".into()) } sent = Some(have as usize); room.say(News::Delivered(have)); let _ = room.store.keep_code(None); let call = room.call.lock().unwrap().clone(); if new && call != CallState::default() { put(&mut s, &Frame::Call(call)).await?; } let show = room.show.lock().unwrap().clone(); if level >= 3 && show.is_some() { put(&mut s, &Frame::Show(show)).await?; } if !greeted { put(&mut s, &hello(room)).await?; greeted = true }
                     let miss: Vec<Hash> = room.talk.lock().unwrap().msgs.iter().filter(|m| !m.mine).filter_map(|m| m.file.as_ref()).filter(|f| f.picture && f.size <= 25 << 20 && !room.store.has(&f.hash)).map(|f| f.hash).collect(); for h in miss { room.wanted.lock().unwrap().insert(h); put(&mut s, &Frame::Want(h)).await?; }
                 }
                 Frame::Op { nr, op } => { if room.me.lock().unwrap().buddy.is_none() { return Err("not a friend yet".into()) } let have = room.talk.lock().unwrap().theirs.len() as u64; if nr == have + 1 { let want = match &op { Op::Say { file: Some(f), .. } if f.picture && f.size <= 25 << 20 && !room.store.has(&f.hash) => Some(f.hash), _ => None }; room.add(false, op); put(&mut s, &Frame::Have(nr)).await?; if let Some(h) = want { room.wanted.lock().unwrap().insert(h); put(&mut s, &Frame::Want(h)).await?; } } else if nr > have + 1 { return Err("something is missing".into()) } }
                 Frame::Call(c) => room.say(News::Call(CallState { music: c.music.map(|m| tidy_name(&m)), ..c })),
+                Frame::Show(x) => room.say(News::Show(x.map(|x| Show { height: x.height.min(9999), fps: x.fps.min(999), ..x }))),
+                Frame::Watch(h) => if h.is_none() || room.show.lock().unwrap().is_some() { room.say(News::Watch(h)) },
+                Frame::Key => room.say(News::Key),
                 Frame::Have(n) => room.say(News::Delivered(n)),
                 Frame::Typing(y) => room.say(News::Typing(y)),
                 Frame::Name(n) => { let n = tidy_name(&n); if let Some(b) = &mut room.me.lock().unwrap().buddy { b.name = n.clone() } room.save(); let compared = room.me.lock().unwrap().buddy.as_ref().is_some_and(|b| b.compared); room.say(News::Friend { name: n, number: number.clone(), compared }) }
-                Frame::Want(h) => { let mine = room.talk.lock().unwrap().msgs.iter().any(|m| m.mine && m.file.as_ref().is_some_and(|f| f.hash == h)); if mine { let (c, r) = (c.clone(), room.clone()); tokio::spawn(async move { let b = tokio::task::spawn_blocking(move || r.store.file(&h)).await; if let Ok(Ok(b)) = b && let Ok(mut s) = c.open_uni().await { let _ = s.set_priority(-1); if s.write_all(&h).await.is_ok() && s.write_all(&b).await.is_ok() { let _ = s.finish(); let _ = s.stopped().await; } } }); } }
+                Frame::Want(h) => { let mine = room.talk.lock().unwrap().msgs.iter().any(|m| m.mine && m.file.as_ref().is_some_and(|f| f.hash == h)); if mine { let (c, r) = (c.clone(), room.clone()); tokio::spawn(async move { let b = tokio::task::spawn_blocking(move || r.store.file(&h)).await; if let Ok(Ok(b)) = b && let Ok(mut s) = c.open_uni().await { let _ = s.set_priority(i32::MIN); if s.write_all(&h).await.is_ok() && s.write_all(&b).await.is_ok() { let _ = s.finish(); let _ = s.stopped().await; } } }); } }
             },
             // a friend who never says hello is not really there: hang up and knock again
             _ = tokio::time::sleep_until(hello_by), if sent.is_none() => return Err("no hello".into()),
             _ = tick.tick() => room.say(News::Ping(c.rtt().as_millis() as u32)),
-            f = heard.recv() => if let Ok(f) = f && greeted && (new || !matches!(*f, Frame::Call(_))) { put(&mut s, &f).await?; },
+            f = heard.recv() => if let Ok(f) = f && greeted && level >= match *f { Frame::Call(_) => 2, Frame::Show(_) | Frame::Watch(_) | Frame::Key => 3, _ => 1 } { put(&mut s, &f).await?; },
+            _ = room.air.film.lost.notified(), if level >= 3 => put(&mut s, &Frame::Key).await?,
             _ = fresh.changed() => {},
             e = c.closed() => return Err(e.into()),
         }
@@ -152,8 +161,8 @@ async fn session(room: &Arc<Room>, live: &tokio::sync::broadcast::Sender<Arc<Fra
 }
 
 /// Only files we asked for, never bigger than promised, and only if they are what they said.
-async fn take_file(room: &Arc<Room>, mut r: RecvStream) -> Result<()> {
-    let mut h: Hash = [0; 32]; r.read_exact(&mut h).await?; if !room.wanted.lock().unwrap().remove(&h) { return Err("not asked for".into()) }
+async fn take_file(room: &Arc<Room>, h: Hash, mut r: RecvStream) -> Result<()> {
+    if !room.wanted.lock().unwrap().remove(&h) { return Err("not asked for".into()) }
     let size = room.talk.lock().unwrap().files().find(|f| f.hash == h).map(|f| f.size).filter(|s| *s <= BIGGEST).ok_or("not part of the talk")? as usize; let mut b = Vec::with_capacity(size.min(4 << 20)); let mut told = 0;
     while let Some(c) = r.read_chunk(256 << 10, true).await? { if b.len() + c.bytes.len() > size { return Err("more than promised".into()) } b.extend_from_slice(&c.bytes); if b.len() - told > size / 40 { told = b.len(); room.say(News::Progress(h, b.len() as f64 / size as f64)) } }
     if blake3::hash(&b).as_bytes() != &h { return Err("not what it should be".into()) } let r2 = room.clone(); let b = Arc::new(b); let b2 = b.clone(); tokio::task::spawn_blocking(move || r2.store.keep(&b2)).await??; room.say(News::File(h, b)); Ok(())
@@ -185,6 +194,10 @@ mod tests {
         let (da, db) = (a.d.clone(), b.d.clone()); drop(a); drop(b); sleep(Duration::from_millis(500)).await; let (a, b) = (T::at(da.clone()), T::at(db.clone())); let (x, y) = tokio::join!(a.until("a friend", pal), b.until("a friend", pal)); assert_eq!(x.1, y.1); b.tell(Do::Say { room: 0, text: "still here".into(), answers: None }); a.text("still here").await;
         // the lounge, and sound on the short way
         a.tell(Do::Call(CallState { inside: true, muted: false, music: Some("Song".into()) })); let c = b.until("a call", |n| if let News::Call(c) = n && c.inside { Some(c) } else { None }).await; assert_eq!(c.music.as_deref(), Some("Song")); let (tx, rx) = std::sync::mpsc::channel(); b.n.air.listen(Some(Box::new(move |x| { let _ = tx.send(x.to_vec()); }))); for i in 0..50u8 { a.n.air.send(vec![i; 300]); sleep(Duration::from_millis(5)).await } sleep(Duration::from_millis(200)).await; assert!(rx.try_iter().count() > 45);
+        // a stream: only sent to somebody who watches, whole and in order
+        a.tell(Do::Show(Some(Show { height: 1440, fps: 60, sound: true }))); b.until("a stream", |n| matches!(n, News::Show(Some(s)) if s.height == 1440).then_some(())).await; b.tell(Do::Watch(Some(1080))); a.until("somebody watches", |n| matches!(n, News::Watch(Some(1080))).then_some(())).await;
+        let (tx, rx) = std::sync::mpsc::channel(); b.n.air.film.watch(Some(Box::new(move |x| { let _ = tx.send(x); }))); for i in 0..120u32 { let whole = i == 0; assert!(a.n.air.film.send(whole, i as u64, vec![i as u8; if whole { 900_000 } else { 40_000 }])); sleep(Duration::from_millis(8)).await } sleep(Duration::from_millis(400)).await;
+        let got: Vec<_> = rx.try_iter().collect(); assert_eq!(got.len(), 120); for (i, g) in got.iter().enumerate() { assert_eq!((g.nr, g.at, g.data[0]), (i as u32, i as u64, i as u8)) } assert_eq!(a.n.air.film.lag().0, Duration::ZERO); b.tell(Do::Watch(None)); a.until("nobody watches", |n| matches!(n, News::Watch(None)).then_some(())).await;
         for d in [da, db] { let _ = std::fs::remove_dir_all(d); }
     }
     #[tokio::test(flavor = "multi_thread")] async fn a_code_survives_a_restart() {

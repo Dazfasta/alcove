@@ -13,6 +13,8 @@ alcove-core = { path = "core" }
 tokio = { version = "1", features = ["sync"] }
 gst = { package = "gstreamer", version = "0.25" }
 gst-app = { package = "gstreamer-app", version = "0.25" }
+gst-video = { package = "gstreamer-video", version = "0.25" }
+gst-gtk = { package = "gst-plugin-gtk4", version = "0.15", features = ["static", "waylandegl", "x11egl", "dmabuf"] }
 serde_json = "1"
 async-channel = "2"
 

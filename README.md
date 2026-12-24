@@ -1,6 +1,6 @@
 # Alcove
 
-A private place for two: chat, pictures, files, voice, a soundboard and listening together. For Linux. Peer to peer, no server, no account, no link previews, no ads, no tracking.
+A private place for two: chat, pictures, files, voice, streaming, a soundboard and listening together. For Linux. Peer to peer, no server, no account, no link previews, no ads, no tracking.
 
 Early work. It has not been reviewed by any outside expert. The code is written with AI (Claude), the ideas and the choices are Dazfasta's.
 
@@ -16,6 +16,8 @@ Early work. It has not been reviewed by any outside expert. The code is written 
 | `core/src/store.rs` | what is kept on your computer, encrypted |
 | `core/src/node.rs` | all of that together |
 | `src/sound.rs` | microphone, soundboard, listening together. The microphone is only opened while you are in the lounge |
+| `core/src/film.rs` | sends the pictures of a stream, each on an encrypted stream of its own |
+| `src/screen.rs`, `src/stage.rs` | streaming a screen or a window. Your system asks what may be shown, and nothing is sent until your friend watches |
 | `src/window.rs`, `src/chat.rs` | what you see |
 
 ## What it talks to

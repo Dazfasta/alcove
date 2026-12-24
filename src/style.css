@@ -96,3 +96,10 @@ popover > contents { background: #1a1d27; border-radius: 16px; padding: 12px; bo
 .pad { min-height: 52px; border-radius: 13px; background: #262b39; border: none; box-shadow: none; color: #e4e7f2; font-weight: 600; transition: background 150ms ease, transform 170ms cubic-bezier(.3,1.8,.5,1); } .pad:hover { background: alpha(@alcove, .34); } .pad:active { transform: scale(.91); background: @alcove; }
 .appy { background: #232836; border: none; box-shadow: none; border-radius: 12px; padding: 8px 13px; transition: background 150ms ease; } .appy:hover { background: alpha(@alcove, .3); }
 scale trough { background: alpha(#fff, .14); } scale highlight { background: @alcove; }
+
+.stream { background: #05060a; border-radius: 16px; margin: 12px 18px 4px 18px; } .stream.full { border-radius: 0; margin: 0; }
+.over { opacity: 0; transition: opacity 260ms ease; } .over.seen { opacity: 1; }
+.tag { background: alpha(#07080c, .72); color: #fff; border-radius: 99px; padding: 5px 13px; font-size: 12.5px; font-weight: 700; }
+.glass { background: alpha(#0c0e14, .78); border-radius: 16px; padding: 5px 9px; box-shadow: 0 6px 24px alpha(#000, .45); } .glass dropdown > button { background: none; box-shadow: none; border: none; min-height: 30px; }
+.live { background: #ef4b5b; color: #fff; border-radius: 6px; padding: 1px 7px; font-size: 10.5px; font-weight: 800; } .icon.live-on { background: alpha(#ef4b5b, .2); color: #ff8d98; }
+.streambar { background: alpha(@alcove, .15); border-radius: 14px; margin: 12px 18px 0 18px; padding: 8px 9px 8px 14px; } .slim { min-height: 32px; padding: 0 16px; }

@@ -38,6 +38,8 @@ N
 home ra a 203.0.113.10 10.1.0 $A; home rb b 203.0.113.20 10.2.0 $B
 for i in $(seq 100 139); do ip -n alc-net addr add 203.0.113.$i/24 dev hub; done
 ip netns exec alc-net $D/net >$T/net & for i in $(seq 40); do grep -q ig "$T/net" && break; sleep .5; done
+# LINE="rate 10mbit delay 15ms loss 0.5%" makes A's way out worse; HOLD=seconds only builds the network, for tests with real windows
+[ -z "$LINE" ] || ip netns exec alc-ra tc qdisc add dev wra root netem $LINE limit 400; [ -z "$HOLD" ] || { echo ready; sleep $HOLD; exit 0; }
 port() { [ $1 = open ] && echo --port 47001; }
 ip netns exec alc-a $D/probe make --boot 203.0.113.100:6881 --no-router --wait $W $(port $A) >$T/a 2>&1 & P=$!; sleep 1; C=$(head -1 $T/a); sleep 3
 ip netns exec alc-b $D/probe join $C --boot 203.0.113.100:6881 --no-router --wait $W $(port $B) >$T/b 2>&1; R=$?; wait $P

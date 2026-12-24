@@ -14,7 +14,9 @@ def do(r, l, wait=12):
     if l == "quit": P[r].wait(9); return
     while time.time() - t < wait:
         L = open(f"{OUT}/{r}.did").read().splitlines() if os.path.exists(f"{OUT}/{r}.did") else []
-        if len(L) >= N[r]: return L[N[r] - 1].split(" ", 1)[1]
+        if len(L) >= N[r]:
+            while l.startswith("shot ") and time.time() - t < 4 and not os.path.exists(f"{OUT}/{l[5:]}.png"): time.sleep(.05)
+            return L[N[r] - 1].split(" ", 1)[1]
         time.sleep(.03)
     sys.exit(f"{r} did not answer {l!r}; code {P[r].poll()}\n" + open(f"{OUT}/{r}.err").read()[-1500:])
 def until(r, l, ok, what, wait=90):
