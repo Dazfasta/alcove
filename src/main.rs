@@ -23,12 +23,12 @@ fn main() -> gtk::glib::ExitCode {
         gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().expect("a screen"), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     });
     app.connect_activate(move |app| {
-        if let Some(w) = app.active_window() { return w.present() }
+        if let Some(w) = app.active_window().or_else(|| app.windows().into_iter().next()) { return w.present() }
         let keyring = own.is_none(); let home = own.clone().unwrap_or_else(|| gtk::glib::user_data_dir().join("alcove"));
         let w = window::Alcove::new(app, home, keyring, || alcove_core::link::Setup { port: std::env::var("ALCOVE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0), bootstrap: std::env::var("ALCOVE_BOOT").ok().map(|b| vec![b]), ..Default::default() });
         #[cfg(feature = "film")] film::run(&w);
-        let mut a = std::env::args().skip(1); if a.next().as_deref() == Some("--code") { w.code_ready(a.next().unwrap_or_default()) }
-        w.win.present(); unsafe { w.win.set_data("alcove", w.clone()) }
+        let mut a = std::env::args().skip(1); let how = a.next(); if how.as_deref() == Some("--code") { w.code_ready(a.next().unwrap_or_default()) }
+        if how.as_deref() != Some("--hidden") { w.win.present() } unsafe { w.win.set_data("alcove", w.clone()) }
     });
     app.run_with_args::<&str>(&[])
 }

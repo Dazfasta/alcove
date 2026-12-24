@@ -3,20 +3,40 @@
 use crate::{Result, keys::random};
 use mainline::async_dht::AsyncDht;
 use quinn::{AsyncUdpSocket, Runtime, TokioRuntime, UdpPoller, udp::{RecvMeta, Transmit}};
-use std::{collections::{HashMap, HashSet}, io::{self, IoSliceMut}, net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket}, pin::Pin, sync::{Arc, Mutex}, task::{Context, Poll}, time::Duration};
+use std::{collections::{HashMap, HashSet}, io::{self, IoSliceMut}, net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket}, pin::Pin, sync::{Arc, Mutex}, task::{Context, Poll, Waker}, time::Duration};
 use tokio::sync::mpsc;
 
 #[derive(Debug)]
-pub struct Wire { inner: Arc<dyn AsyncUdpSocket>, raw: UdpSocket, asked: Mutex<HashSet<SocketAddr>>, heard: mpsc::UnboundedSender<SocketAddr>, ear: tokio::sync::Mutex<mpsc::UnboundedReceiver<SocketAddr>>, six: bool }
+pub struct Wire { inner: Arc<dyn AsyncUdpSocket>, raw: UdpSocket, asked: Mutex<HashSet<SocketAddr>>, heard: mpsc::UnboundedSender<SocketAddr>, ear: tokio::sync::Mutex<mpsc::UnboundedReceiver<SocketAddr>>, six: bool, marks: Mutex<Vec<Mark>>, knocked: mpsc::UnboundedSender<SocketAddr>, pub knocks: tokio::sync::Mutex<mpsc::UnboundedReceiver<SocketAddr>>, door: Mutex<Option<(SocketAddr, Arc<dyn AsyncUdpSocket>)>>, waker: Mutex<Option<Waker>> }
+/// What only the two of you can write on a knock. It begins with a zero, which the encrypted connection never does.
+pub type Mark = [u8; 17];
+pub fn mark(secret: &crate::keys::Secret) -> Mark { let mut m = [0; 17]; m[1..].copy_from_slice(&blake3::derive_key("alcove 2026 it is me knocking", secret)[..16]); m }
 
 fn plain(a: SocketAddr) -> SocketAddr { SocketAddr::new(a.ip().to_canonical(), a.port()) }
 
 impl Wire {
     pub fn open(port: u16) -> Result<Arc<Self>> {
         let raw = UdpSocket::bind(("::", port)).or_else(|_| UdpSocket::bind(("0.0.0.0", port)))?; raw.set_nonblocking(true)?; let six = raw.local_addr()?.is_ipv6();
-        let (heard, ear) = mpsc::unbounded_channel(); Ok(Arc::new(Wire { inner: TokioRuntime.wrap_udp_socket(raw.try_clone()?)?, raw, asked: Default::default(), heard, ear: ear.into(), six }))
+        let (heard, ear) = mpsc::unbounded_channel(); let (knocked, knocks) = mpsc::unbounded_channel(); Ok(Arc::new(Wire { inner: TokioRuntime.wrap_udp_socket(raw.try_clone()?)?, raw, asked: Default::default(), heard, ear: ear.into(), six, marks: Default::default(), knocked, knocks: knocks.into(), door: Default::default(), waker: Default::default() }))
     }
     pub fn port(&self) -> u16 { self.raw.local_addr().map_or(0, |a| a.port()) }
+    /// Before looking for somebody: whose knocks count, and no door left open from last time.
+    pub fn expect(&self, m: Vec<Mark>) { *self.marks.lock().unwrap() = m; *self.door.lock().unwrap() = None }
+    fn as_ours(&self, to: SocketAddr) -> SocketAddr { match (self.six, to.ip()) { (true, IpAddr::V4(i)) => SocketAddr::new(i.to_ipv6_mapped().into(), to.port()), _ => to } }
+    /// My router is a hard one, the friend's is not: open many doors towards the friend, who knocks on numbers at random.
+    /// Where the two meet, that door becomes the way to them. 256 doors and 2500 knocks miss about once in twenty thousand.
+    pub async fn many_doors(self: Arc<Self>, to: Vec<SocketAddr>, m: Vec<Mark>) {
+        let (hit, mut hits) = mpsc::channel::<(Arc<tokio::net::UdpSocket>, SocketAddr)>(4); let mut doors = vec![]; let mut ears = tokio::task::JoinSet::new();
+        for _ in 0..256 { let Ok(s) = UdpSocket::bind(if self.six { "[::]:0" } else { "0.0.0.0:0" }) else { break }; if s.set_nonblocking(true).is_err() { break } let Ok(s) = tokio::net::UdpSocket::from_std(s) else { break }; let s = Arc::new(s); doors.push(s.clone()); let (hit, m) = (hit.clone(), m.clone()); ears.spawn(async move { let mut b = [0; 64]; while let Ok((n, from)) = s.recv_from(&mut b).await { if m.iter().any(|m| b[..n] == *m) { let _ = hit.send((s.clone(), from)).await; return } } }); }
+        let knock = async { for _ in 0..12 { for s in &doors { for a in &to { for m in &m { let _ = s.try_send_to(m, self.as_ours(*a)); } } tokio::time::sleep(Duration::from_micros(700)).await } tokio::time::sleep(Duration::from_millis(1500)).await } };
+        tokio::select! { _ = knock => {}, Some((s, from)) = hits.recv() => {
+            drop(ears); for _ in 0..3 { for m in &m { let _ = s.send_to(m, from).await; } } let Some(copy) = again(&s) else { return }; let Ok(q) = TokioRuntime.wrap_udp_socket(copy) else { return }; *self.door.lock().unwrap() = Some((from, q)); if let Some(w) = self.waker.lock().unwrap().take() { w.wake() }
+        } }
+    }
+    /// The other half: the friend's router is the hard one.
+    pub async fn knock_around(self: Arc<Self>, at: Vec<IpAddr>, m: Vec<Mark>) {
+        let mut tried = HashSet::new(); for ip in at { for _ in 0..50 { for _ in 0..50 { let p = 1024 + u16::from_le_bytes(random()) % (u16::MAX - 1024); if tried.insert((ip, p)) { for m in &m { self.poke(SocketAddr::new(ip, p), m) } } } tokio::time::sleep(Duration::from_millis(80)).await } }
+    }
     /// A bare packet. To a friend's router it is nothing; to our own it means "answers from there are welcome".
     pub fn poke(&self, to: SocketAddr, b: &[u8]) { let to = match (self.six, to.ip()) { (true, IpAddr::V4(i)) => SocketAddr::new(i.to_ipv6_mapped().into(), to.port()), _ => to }; let _ = self.raw.send_to(b, to); }
 
@@ -37,15 +57,17 @@ impl Wire {
     }
 }
 
+fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::fd::AsFd; s.as_fd().try_clone_to_owned().ok().map(UdpSocket::from) }
 /// `2:ip6:` and six bytes: "this is how I see you".
 fn how_they_see_us(b: &[u8]) -> Option<SocketAddr> { let i = b.windows(6).position(|w| w == b"2:ip6:")? + 6; let v: [u8; 6] = b.get(i..i + 6)?.try_into().ok()?; let ip = Ipv4Addr::new(v[0], v[1], v[2], v[3]); let p = u16::from_be_bytes([v[4], v[5]]); (p != 0 && !ip.is_unspecified()).then(|| SocketAddr::new(ip.into(), p)) }
 
 impl AsyncUdpSocket for Wire {
     fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> { self.inner.clone().create_io_poller() }
-    fn try_send(&self, t: &Transmit) -> io::Result<()> { self.inner.try_send(t) }
+    fn try_send(&self, t: &Transmit) -> io::Result<()> { if let Some((a, s)) = &*self.door.lock().unwrap() && plain(*a) == plain(t.destination) { let _ = s.try_send(t); return Ok(()) } self.inner.try_send(t) }
     fn poll_recv(&self, cx: &mut Context, bufs: &mut [IoSliceMut<'_>], meta: &mut [RecvMeta]) -> Poll<io::Result<usize>> {
-        let r = self.inner.poll_recv(cx, bufs, meta);
+        *self.waker.lock().unwrap() = Some(cx.waker().clone()); let mut r = self.inner.poll_recv(cx, bufs, meta); if r.is_pending() && let Some((_, s)) = &*self.door.lock().unwrap() { r = s.poll_recv(cx, bufs, meta) }
         if let Poll::Ready(Ok(n)) = &r {
+            { let marks = self.marks.lock().unwrap(); for (b, m) in bufs.iter().zip(meta.iter_mut()).take(*n) { if m.len == 17 && b[0] == 0 && marks.iter().any(|x| b[..17] == *x) { let _ = self.knocked.send(plain(m.addr)); m.len = 0 } } }
             let asked = self.asked.lock().unwrap();
             if !asked.is_empty() { for (b, m) in bufs.iter().zip(meta.iter_mut()).take(*n) { if b[..m.len].starts_with(b"d") && asked.contains(&plain(m.addr)) { if let Some(a) = how_they_see_us(&b[..m.len]) { let _ = self.heard.send(a); } m.len = 0; } } }
         }

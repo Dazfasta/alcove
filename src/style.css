@@ -103,3 +103,6 @@ scale trough { background: alpha(#fff, .14); } scale highlight { background: @al
 .glass { background: alpha(#0c0e14, .78); border-radius: 16px; padding: 5px 9px; box-shadow: 0 6px 24px alpha(#000, .45); } .glass dropdown > button { background: none; box-shadow: none; border: none; min-height: 30px; }
 .live { background: #ef4b5b; color: #fff; border-radius: 6px; padding: 1px 7px; font-size: 10.5px; font-weight: 800; } .icon.live-on { background: alpha(#ef4b5b, .2); color: #ff8d98; }
 .streambar { background: alpha(@alcove, .15); border-radius: 14px; margin: 12px 18px 0 18px; padding: 8px 9px 8px 14px; } .slim { min-height: 32px; padding: 0 16px; }
+
+.part { margin: 10px 4px 0 4px; } .device { min-width: 190px; } .device > button > box > stack > row > box { min-width: 0; } .meter trough, .meter progress { min-height: 8px; border-radius: 99px; border: none; } .meter trough { background: alpha(#fff, .1); } .meter progress { background: #4ade80; }
+.found { background: none; } .found row { border-radius: 11px; padding: 7px 11px; transition: background 140ms ease; } .found row:hover { background: alpha(@alcove, .25); }

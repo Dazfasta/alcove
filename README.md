@@ -2,7 +2,7 @@
 
 A private place for two: chat, pictures, files, voice, streaming, a soundboard and listening together. For Linux. Peer to peer, no server, no account, no link previews, no ads, no tracking.
 
-Early work. It has not been reviewed by any outside expert. The code is written with AI (Claude), the ideas and the choices are Dazfasta's.
+Early work, tested between two windows and two pretend homes, hardly between real people yet. It has not been reviewed by any outside expert. The code is written with AI (Claude), the ideas and the choices are Dazfasta's.
 
 ## Read it
 

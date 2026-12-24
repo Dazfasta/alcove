@@ -16,7 +16,8 @@ pub enum Side { A, B }
 impl Side { pub fn other(self) -> Self { if self == Side::A { Side::B } else { Side::A } } }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Note { pub who: Public, pub at: u64, pub addrs: Vec<SocketAddr> }
+pub struct Note { pub who: Public, pub at: u64, pub addrs: Vec<SocketAddr>, /// My router gives me a new number for everybody I talk to.
+    pub hard: bool }
 
 fn derive(what: &str, secret: &Secret, side: Side, day: u64) -> [u8; 32] { let mut h = blake3::Hasher::new_derive_key(what); h.update(secret); h.update(&[side as u8]); h.update(&day.to_le_bytes()); *h.finalize().as_bytes() }
 fn spot(s: &Secret, side: Side, day: u64) -> SigningKey { SigningKey::from_bytes(&derive("alcove 2026 where the note lies", s, side, day)) }
@@ -25,14 +26,14 @@ fn cipher(s: &Secret, side: Side, day: u64) -> XChaCha20Poly1305 { XChaCha20Poly
 impl Note {
     fn write(&self) -> Vec<u8> {
         let mut v = vec![1u8]; v.extend(self.who); v.extend(self.at.to_le_bytes()); let a = &self.addrs[..self.addrs.len().min(8)]; v.push(a.len() as u8);
-        for x in a { match x.ip() { IpAddr::V4(i) => { v.push(4); v.extend(i.octets()) } IpAddr::V6(i) => { v.push(6); v.extend(i.octets()) } } v.extend(x.port().to_le_bytes()) }
+        for x in a { match x.ip() { IpAddr::V4(i) => { v.push(4); v.extend(i.octets()) } IpAddr::V6(i) => { v.push(6); v.extend(i.octets()) } } v.extend(x.port().to_le_bytes()) } v.push(self.hard as u8);
         v.resize(v.len().max(230), 0); v       // always about as long, so the length says nothing
     }
     fn read(v: &[u8]) -> Option<Self> {
         let mut v = v; let mut take = |n: usize| { let (a, b) = v.split_at_checked(n)?; v = b; Some(a) };
         if take(1)? != [1] { return None } let who = take(32)?.try_into().ok()?; let at = u64::from_le_bytes(take(8)?.try_into().ok()?); let n = take(1)?[0]; if n > 8 { return None } let mut addrs = vec![];
         for _ in 0..n { let ip: IpAddr = match take(1)?[0] { 4 => <[u8; 4]>::try_from(take(4)?).ok()?.into(), 6 => <[u8; 16]>::try_from(take(16)?).ok()?.into(), _ => return None }; addrs.push(SocketAddr::new(ip, u16::from_le_bytes(take(2)?.try_into().ok()?))) }
-        Some(Note { who, at, addrs })
+        let hard = take(1).is_some_and(|b| b == [1]); Some(Note { who, at, addrs, hard })
     }
     pub fn seal(&self, s: &Secret, side: Side, day: u64) -> Vec<u8> { let n: [u8; 24] = random(); let mut v = n.to_vec(); v.extend(cipher(s, side, day).encrypt(&XNonce::from(n), self.write().as_slice()).expect("short enough")); v }
     pub fn open(b: &[u8], s: &Secret, side: Side, day: u64) -> Option<Self> { let (n, c) = b.split_at_checked(24)?; Note::read(&cipher(s, side, day).decrypt(&XNonce::from(<[u8; 24]>::try_from(n).ok()?), c).ok()?) }
@@ -53,7 +54,7 @@ fn days(t: u64) -> Vec<u64> { let (d, r) = (t / DAY, t % DAY); if r < 5400 { vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn note() -> Note { Note { who: [7; 32], at: now(), addrs: vec!["1.2.3.4:5".parse().unwrap(), "[2001:db8::1]:65535".parse().unwrap()] } }
+    fn note() -> Note { Note { who: [7; 32], at: now(), addrs: vec!["1.2.3.4:5".parse().unwrap(), "[2001:db8::1]:65535".parse().unwrap()], hard: true } }
     #[test] fn only_the_right_secret_opens_a_note() {
         let (s, n) = (random(), note()); let b = n.seal(&s, Side::A, 9); assert_eq!(Note::open(&b, &s, Side::A, 9), Some(n));
         assert_eq!(Note::open(&b, &random(), Side::A, 9), None); assert_eq!(Note::open(&b, &s, Side::B, 9), None); assert_eq!(Note::open(&b, &s, Side::A, 10), None);

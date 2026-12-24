@@ -13,10 +13,12 @@ enum Doing { Nothing, Answering(Id), Editing(Id) }
 pub struct Chat {
     pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, friend: RefCell<String>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, writes: gtk::Label, day: RefCell<String>,
     list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: Motion, writing: Motion, jump: Motion, stick: Cell<bool>,
-    bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
+    much: Cell<usize>, bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
     talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<bool>>, me: Weak<Chat>,
 }
 pub const ROOMS: [&str; 3] = ["general", "games", "pictures"];
+/// So many messages are put in the window at a time.
+const MANY: usize = 300;
 const SMALL: Pose = Pose { open: 0.0, x: 0.0, y: 0.0, scale: 0.4, alpha: 0.0 };
 
 /// Links can be clicked, and that is all: nothing is looked up, and there is no preview.
@@ -54,7 +56,7 @@ impl Chat {
 
         // one little toolbar, moved to the message under the pointer
         let tools = row(1, "tools"); tools.set_halign(gtk::Align::End); tools.set_valign(gtk::Align::Start); tools.set_margin_end(24);
-        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), friend: RefCell::default(), delivered: Cell::new(0), files: RefCell::default(), waiting: RefCell::default(), typed: Cell::new(None), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
+        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), friend: RefCell::default(), delivered: Cell::new(0), files: RefCell::default(), waiting: RefCell::default(), typed: Cell::new(None), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
             talk: RefCell::default(), shown: RefCell::default(), at: Cell::new(0), last: Cell::new(None), me: me.clone() });
         for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("quick"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
         let more = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("React")).build(); let mc = gtk::EmojiChooser::new(); more.set_popover(Some(&mc)); c.tools.append(&more);
@@ -109,7 +111,7 @@ impl Chat {
 
     /// To another channel: the page steps aside and the new one comes in from the same direction.
     pub fn go(&self, to: usize) {
-        let from = self.at.replace(to); let d = if to > from { 1.0 } else { -1.0 }; let w = self.me.clone(); self.stop(false);
+        let from = self.at.replace(to); let d = if to > from { 1.0 } else { -1.0 }; let w = self.me.clone(); self.stop(false); self.much.set(MANY);
         self.page.ease(Pose { y: -14.0 * d, alpha: 0.0, ..Pose::REST }, 90, move || if let Some(c) = w.upgrade() { c.fill(); c.page.set_pose(Pose { y: 24.0 * d, alpha: 0.0, ..Pose::REST }); c.page.spring(Pose::REST, 0.88, 300.0) });
         self.text.grab_focus();
     }
@@ -120,9 +122,28 @@ impl Chat {
         while let Some(x) = self.list.first_child() { self.list.remove(&x) } self.shown.borrow_mut().clear();
         let h = col(4, "msg"); let big = label("#", "big"); big.set_halign(gtk::Align::Start); big.set_xalign(0.5); h.append(&big); h.append(&label(&t1("This is the start of #{}", c), "start")); h.append(&label(t("Links are only text. Nothing is contacted until you click."), "quiet")); self.list.append(&h);
         self.day.replace(String::new()); self.waiting.borrow_mut().clear();
-        self.last.set(None); let here: Vec<Msg> = self.talk.borrow().iter().filter(|m| m.room as usize == self.at.get()).cloned().collect(); for m in &here[here.len().saturating_sub(300)..] { self.add(m, false) }
+        self.last.set(None); let here: Vec<Msg> = self.talk.borrow().iter().filter(|m| m.room as usize == self.at.get()).cloned().collect(); let from = here.len().saturating_sub(self.much.get()); h.set_visible(from == 0);
+        if from > 0 { let b = gtk::Button::with_label(t("Show earlier messages")); b.add_css_class("second"); b.set_halign(gtk::Align::Center); b.set_margin_top(14); let w = self.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.earlier() }); self.list.append(&b) } for m in &here[from..] { self.add(m, false) }
         self.stick.set(true); let s = self.scroll.clone(); glib::idle_add_local_once(move || { let a = s.vadjustment(); a.set_value(a.upper()) });
     }
+    /// More of what was said before, without the text you are reading moving away.
+    fn earlier(self: &Rc<Self>) {
+        let first = self.shown.borrow().first().map(|x| x.id); self.much.set(self.much.get() + MANY); self.fill(); self.stick.set(false); let w = self.me.clone();
+        glib::timeout_add_local_once(Duration::from_millis(60), move || if let Some(c) = w.upgrade() && let Some(f) = first && let Some(y) = c.shown.borrow().iter().find(|x| x.id == f).and_then(|x| x.all.compute_point(&c.list, &gtk::graphene::Point::zero())) { c.scroll.vadjustment().set_value(y.y() as f64 - 40.0) });
+    }
+    /// The newest first, from every channel. Only looks in what is on this computer.
+    pub fn search(&self, what: &str) -> Vec<(Id, usize, String, String)> {
+        let what = what.trim().to_lowercase(); if what.is_empty() { return vec![] } self.talk.borrow().iter().rev().filter(|m| m.text.to_lowercase().contains(&what) || m.file.as_ref().is_some_and(|f| f.name.to_lowercase().contains(&what))).take(60)
+            .map(|m| { let d = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok().and_then(|d| d.format("%e %b %Y %H:%M").ok()).map(|s| s.trim().to_string()).unwrap_or_default(); (m.id, m.room as usize, format!("{} · #{} · {d}", self.name(m.mine), t(ROOMS[m.room.min(2) as usize])), says(m)) }).collect()
+    }
+    /// Goes to a message that search found, however old it is.
+    pub fn to(self: &Rc<Self>, id: Id) {
+        let n = { let t = self.talk.borrow(); let here = t.iter().filter(|m| m.room as usize == self.at.get()); here.rev().position(|m| m.id == id) }; let Some(n) = n else { return }; if n >= self.much.get() || !self.shown.borrow().iter().any(|x| x.id == id) { self.much.set(self.much.get().max(n + 40)); self.fill() } self.stick.set(false);
+        let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_millis(90), move || if let Some(c) = w.upgrade() { c.stick.set(false); c.show(id) });
+    }
+    #[cfg(feature = "film")] pub fn shown(&self) -> usize { self.shown.borrow().len() }
+    #[cfg(feature = "film")] pub fn press_earlier(self: &Rc<Self>) { self.earlier() }
+    #[cfg(feature = "film")] pub fn seen(&self, id: Id) -> bool { let a = self.scroll.vadjustment(); self.shown.borrow().iter().find(|x| x.id == id).and_then(|x| x.all.compute_point(&self.list, &gtk::graphene::Point::zero())).is_some_and(|p| { let y = p.y() as f64; y >= a.value() - 5.0 && y <= a.value() + a.page_size() }) }
     fn find(&self, id: Id) -> Option<Msg> { self.talk.borrow().iter().find(|m| m.id == id).cloned() }
 
     fn add(self: &Rc<Self>, m: &Msg, alive: bool) {
@@ -133,7 +154,7 @@ impl Chat {
         let out = col(3, "msg"); if first { out.add_css_class("first") }
         if let Some(q) = m.answers.and_then(|i| self.find(i)) {
             let r = row(7, "quote"); let hook = row(0, "hook"); hook.set_size_request(24, 9); hook.set_valign(gtk::Align::End); r.append(&hook); let (qn, qc) = (self.name(q.mine), if q.mine { ME } else { FRIEND }); r.append(&Face::new(16, &qn, qc)); r.append(&label(&qn, "who"));
-            let l = label(&says(&q), ""); l.set_ellipsize(gtk::pango::EllipsizeMode::End); r.append(&l); r.set_cursor_from_name(Some("pointer")); let g = gtk::GestureClick::new(); let (w, id) = (self.me.clone(), q.id); g.connect_released(move |_, _, _, _| if let Some(c) = w.upgrade() { c.show(id) }); r.add_controller(g); out.append(&r);
+            let l = label(&says(&q), ""); l.set_ellipsize(gtk::pango::EllipsizeMode::End); r.append(&l); r.set_cursor_from_name(Some("pointer")); let g = gtk::GestureClick::new(); let (w, id) = (self.me.clone(), q.id); g.connect_released(move |_, _, _, _| if let Some(c) = w.upgrade() { c.to(id) }); r.add_controller(g); out.append(&r);
         }
         let r = row(13, ""); let v = col(1, ""); v.set_hexpand(true); let mut when = None;
         if first {
