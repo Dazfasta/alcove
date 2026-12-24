@@ -22,7 +22,7 @@ pub struct Alcove {
 
 impl Alcove {
     pub fn new(app: &adw::Application, home: std::path::PathBuf, keyring: bool, setup: fn() -> alcove_core::link::Setup) -> Rc<Self> {
-        let node = Node::start(Options { dir: home, keyring, setup }); let (tell, hear) = (node.tell.clone(), node.hear.clone()); let chat = Chat::new(tell.clone()); let (mut me_faces, mut me_names) = (vec![], vec![]);
+        let size_file = home.join("window"); let node = Node::start(Options { dir: home, keyring, setup }); let (tell, hear) = (node.tell.clone(), node.hear.clone()); let chat = Chat::new(tell.clone()); let (mut me_faces, mut me_names) = (vec![], vec![]);
         // ---- friends, furthest to the left
         let rail = col(10, "rail"); rail.set_width_request(68);
         let one = |inner: &gtk::Widget, on: bool| { let o = gtk::Overlay::new(); let b = gtk::Button::new(); b.add_css_class("mate"); if on { b.add_css_class("on") } b.set_child(Some(inner)); b.set_halign(gtk::Align::Center); o.set_child(Some(&b)); let p = row(0, if on { "tab on" } else { "tab" }); p.set_halign(gtk::Align::Start); p.set_valign(gtk::Align::Center); p.set_can_target(false); o.add_overlay(&p); (o, b) };
@@ -54,6 +54,8 @@ impl Alcove {
         let tint = gtk::CssProvider::new(); gtk::style_context_add_provider_for_display(&gdk::Display::default().expect("a screen"), &tint, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
 
         let w = Rc::new(Alcove { win, chat, node: Some(node).into(), tell, pill, chans, news, name, title, talk, empty, who, rail, side, people, top, folk: Cell::new(true), dot, state, lock, lock_text, friend_name, mate, mate_letter, me_faces, me_names, their_face, their_name, their_state, their_row, room, sheet, meet, shade, tint, colors, set_name, seen, vault, forget, friend: RefCell::default(), me: RefCell::default(), new_one: Cell::new(false), online: Cell::new(false), broken, waiting: Cell::new(None), begin, wait_note });
+        // the window opens as big as it was last time
+        let old: Vec<i32> = std::fs::read_to_string(&size_file).unwrap_or_default().split_whitespace().filter_map(|x| x.parse().ok()).collect(); if let [a, b, max] = old[..] { w.win.set_default_size(a.clamp(640, 16000), b.clamp(480, 16000)); if max == 1 { w.win.maximize() } }
         w.color(0); w.mark(0); let on = |b: &gtk::Button, f: fn(&Rc<Self>)| { let w = Rc::downgrade(&w); b.connect_clicked(move |_| if let Some(w) = w.upgrade() { f(&w) }); };
         for (i, b) in w.chans.iter().enumerate() { let x = Rc::downgrade(&w); b.connect_clicked(move |_| if let Some(w) = x.upgrade() { w.go(i) }); }
         on(&w.who, |w| { w.folk.set(!w.folk.get()); w.people.spring(if w.folk.get() { Pose::REST } else { Pose { open: 0.0, x: 26.0, alpha: 0.0, ..Pose::REST } }, 1.0, 260.0) }); on(&cog, |w| w.lift(&w.sheet, true)); on(&shut, |w| w.close_sheets()); on(&plus, Self::add_friend); on(&w.begin, Self::add_friend); on(&w.meet.shut, |w| w.close_sheets()); on(&w.lock, |w| if w.friend.borrow().is_some() { w.meet.pages.set_visible_child_name("number"); w.lift(&w.meet.all, true) });
@@ -66,7 +68,7 @@ impl Alcove {
         let k = gtk::EventControllerKey::new(); let x = Rc::downgrade(&w); k.set_propagation_phase(gtk::PropagationPhase::Capture);
         k.connect_key_pressed(move |_, key, _, m| { let Some(w) = x.upgrade() else { return glib::Propagation::Proceed }; let (ctrl, alt) = (m.contains(gdk::ModifierType::CONTROL_MASK), m.contains(gdk::ModifierType::ALT_MASK));
             match key { gdk::Key::Escape if w.sheet.is_visible() || w.meet.all.is_visible() => w.close_sheets(), gdk::Key::comma if ctrl => w.lift(&w.sheet, true), gdk::Key::Down if alt => w.go((w.chat.at() + 1) % 3), gdk::Key::Up if alt => w.go((w.chat.at() + 2) % 3), _ => return glib::Propagation::Proceed } glib::Propagation::Stop });
-        w.win.add_controller(k); let x = Rc::downgrade(&w); w.win.connect_close_request(move |win| { win.set_visible(false); if let Some(w) = x.upgrade() { w.node.take(); } glib::Propagation::Proceed });
+        w.win.add_controller(k); let x = Rc::downgrade(&w); w.win.connect_close_request(move |win| { let (a, b) = win.default_size(); let _ = std::fs::write(&size_file, format!("{a} {b} {}", win.is_maximized() as u8)); win.set_visible(false); if let Some(w) = x.upgrade() { w.node.take(); } glib::Propagation::Proceed });
         // the parts of the window arrive one after another
         for (i, (m, x, y)) in [(&w.rail, -30.0, 0.0), (&w.side, -26.0, 0.0), (&w.top, 0.0, -14.0), (&w.talk, 0.0, 22.0), (&w.people, 26.0, 0.0)].into_iter().enumerate() { m.set_pose(Pose { x, y, alpha: 0.0, ..Pose::REST }); let m = m.clone(); glib::timeout_add_local_once(Duration::from_millis(60 + 70 * i as u64), move || m.spring(Pose::REST, 0.85, 170.0)); }
         let x = Rc::downgrade(&w); glib::spawn_future_local(async move { while let Ok(n) = hear.recv().await { let Some(w) = x.upgrade() else { break }; w.hear(n) } }); w.whole(); w
