@@ -8,7 +8,7 @@ mod imp {
     #[derive(Default)]
     pub struct Face { pub size: Cell<i32>, pub letter: RefCell<String>, pub color: Cell<(f32, f32, f32)>, pub level: Cell<f64>, pub want: Cell<f64>, pub tick: RefCell<Option<gtk::TickCallbackId>> }
     #[glib::object_subclass]
-    impl ObjectSubclass for Face { const NAME: &'static str = "NookFace"; type Type = super::Face; type ParentType = gtk::Widget; }
+    impl ObjectSubclass for Face { const NAME: &'static str = "AlcoveFace"; type Type = super::Face; type ParentType = gtk::Widget; }
     impl ObjectImpl for Face {}
     impl WidgetImpl for Face {
         fn measure(&self, _o: gtk::Orientation, _s: i32) -> (i32, i32, i32, i32) { let n = self.size.get(); (n, n, -1, -1) }
@@ -36,7 +36,7 @@ mod imp {
     #[derive(Default)]
     pub struct Dots { pub start: Cell<i64>, pub tick: RefCell<Option<gtk::TickCallbackId>>, pub phase: Cell<f64> }
     #[glib::object_subclass]
-    impl ObjectSubclass for Dots { const NAME: &'static str = "NookDots"; type Type = super::Dots; type ParentType = gtk::Widget; }
+    impl ObjectSubclass for Dots { const NAME: &'static str = "AlcoveDots"; type Type = super::Dots; type ParentType = gtk::Widget; }
     impl ObjectImpl for Dots {}
     impl WidgetImpl for Dots {
         fn measure(&self, o: gtk::Orientation, _s: i32) -> (i32, i32, i32, i32) { let n = if o == gtk::Orientation::Horizontal { 30 } else { 16 }; (n, n, -1, -1) }

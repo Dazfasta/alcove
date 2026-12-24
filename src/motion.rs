@@ -21,7 +21,7 @@ mod imp {
     }
     #[glib::object_subclass]
     impl ObjectSubclass for Motion {
-        const NAME: &'static str = "NookMotion";
+        const NAME: &'static str = "AlcoveMotion";
         type Type = super::Motion;
         type ParentType = gtk::Widget;
     }

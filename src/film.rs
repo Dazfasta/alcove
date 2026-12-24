@@ -1,13 +1,13 @@
-//! Pictures of the real window on a hidden screen: NOOK_FILM=folder. Not part of the normal build.
-use crate::window::Nook;
+//! Pictures of the real window on a hidden screen: ALCOVE_FILM=folder. Not part of the normal build.
+use crate::window::Alcove;
 use adw::prelude::*;
 use gtk::{glib, graphene};
 use std::{cell::Cell, io::Write, rc::Rc, time::{Duration, Instant}};
 
-pub fn run(w: &Rc<Nook>) {
-    let Some(dir) = std::env::var_os("NOOK_FILM").map(std::path::PathBuf::from) else { return };
+pub fn run(w: &Rc<Alcove>) {
+    let Some(dir) = std::env::var_os("ALCOVE_FILM").map(std::path::PathBuf::from) else { return };
     std::fs::create_dir_all(&dir).unwrap();
-    let mut steps: Vec<(u64, Box<dyn Fn(&Rc<Nook>)>)> = vec![]; let mut at = |t: u64, f: Box<dyn Fn(&Rc<Nook>)>| steps.push((t, f));
+    let mut steps: Vec<(u64, Box<dyn Fn(&Rc<Alcove>)>)> = vec![]; let mut at = |t: u64, f: Box<dyn Fn(&Rc<Alcove>)>| steps.push((t, f));
     let s = "ready when you are 😄"; for (i, c) in s.char_indices() { let e = i + c.len_utf8(); at(3000 + 50 * s[..i].chars().count() as u64, Box::new(move |w| w.chat.text.buffer().set_text(&s[..e]))) }
     at(2200, Box::new(|w| w.chat.answer(4))); at(4400, Box::new(|w| w.chat.say())); at(7000, Box::new(|w| w.chat.point(Some(4)))); at(8700, Box::new(|w| w.chat.point(None))); at(8000, Box::new(|w| w.chat.like(100, "❤️", true)));
     at(9000, Box::new(|w| w.go(1))); at(10200, Box::new(|w| w.go(2))); at(11400, Box::new(|w| w.go(0))); at(12600, Box::new(|w| w.look(true))); at(15000, Box::new(|w| w.wide(true))); at(17000, Box::new(|w| w.wide(false)));

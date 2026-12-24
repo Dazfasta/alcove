@@ -8,7 +8,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 const ROW: f64 = 38.0;
 const COLORS: [(&str, &str); 5] = [("Blue", "#6f86ff"), ("Mint", "#35c79a"), ("Rose", "#f0709b"), ("Amber", "#f0a24a"), ("Violet", "#a77bf3")];
 
-pub struct Nook {
+pub struct Alcove {
     pub win: adw::ApplicationWindow, pub chat: Rc<Chat>,
     pill: Motion, chans: Vec<gtk::Button>, news: Vec<Motion>, name: gtk::Label, title: Motion,
     stream: Motion, stage: gtk::Overlay, over: Vec<gtk::Widget>, watch: gtk::Button, talk: Motion, rail: Motion, side: Motion, people: Motion, top: Motion, open: Cell<bool>, folk: Cell<bool>,
@@ -16,7 +16,7 @@ pub struct Nook {
     room: Motion, pub sheet: Motion, pub invite: Motion, shade: Motion, tint: gtk::CssProvider,
 }
 
-impl Nook {
+impl Alcove {
     pub fn new(app: &adw::Application) -> Rc<Self> {
         let (you, friend) = (t("You"), t("Friend")); let chat = Chat::new(); let (mut mine, mut theirs) = (vec![], vec![]);
         // ---- friends, furthest to the left
@@ -79,10 +79,10 @@ impl Nook {
         let (sheet, colors, still, shut) = settings(); let (invite, close) = invite();
         let shade = Motion::new(&row(0, "shade")); shade.set_pose(Pose { alpha: 0.0, ..Pose::REST }); shade.set_can_target(false);
         let top_of = gtk::Overlay::new(); top_of.set_child(Some(&room)); top_of.add_overlay(&shade); for m in [&sheet, &invite] { m.set_pose(HIGH); m.set_can_target(false); m.set_visible(false); top_of.add_overlay(m) }
-        let win = adw::ApplicationWindow::builder().application(app).title("Nook").default_width(1280).default_height(820).width_request(640).height_request(480).content(&top_of).build(); win.add_css_class("nook");
+        let win = adw::ApplicationWindow::builder().application(app).title("Alcove").default_width(1280).default_height(820).width_request(640).height_request(480).content(&top_of).build(); win.add_css_class("alcove");
         let tint = gtk::CssProvider::new(); gtk::style_context_add_provider_for_display(&gdk::Display::default().expect("a screen"), &tint, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
 
-        let w = Rc::new(Nook { win, chat, pill, chans, news, name, title, stream, stage, over: vec![tag.upcast(), glass.upcast(), tiles.upcast()], watch, talk, rail, side, people, top, open: Cell::new(false), folk: Cell::new(true),
+        let w = Rc::new(Alcove { win, chat, pill, chans, news, name, title, stream, stage, over: vec![tag.upcast(), glass.upcast(), tiles.upcast()], watch, talk, rail, side, people, top, open: Cell::new(false), folk: Cell::new(true),
             voice, line, calling: Cell::new(true), mine, theirs, mics: vec![mic, mic2], muted: Cell::new(false), deaf: Cell::new(false), ears, room, sheet, invite, shade, tint });
         w.color(0); w.mark(0);
         let on = |b: &gtk::Button, f: fn(&Rc<Self>)| { let w = Rc::downgrade(&w); b.connect_clicked(move |_| if let Some(w) = w.upgrade() { f(&w) }); };
@@ -116,7 +116,7 @@ impl Nook {
     }
     /// Full screen: everything around the stream folds away.
     pub fn wide(self: &Rc<Self>, on: bool) {
-        if std::env::var_os("NOOK_FILM").is_none() { if on { self.win.fullscreen() } else { self.win.unfullscreen() } } if on { self.stage.add_css_class("full") } else { self.stage.remove_css_class("full") }
+        if std::env::var_os("ALCOVE_FILM").is_none() { if on { self.win.fullscreen() } else { self.win.unfullscreen() } } if on { self.stage.add_css_class("full") } else { self.stage.remove_css_class("full") }
         self.fold(&self.rail, !on, -30.0); self.fold(&self.side, !on, -40.0); self.fold(&self.people, !on && self.folk.get(), 40.0); let to = if on { Pose { open: 0.0, alpha: 0.0, ..Pose::REST } } else { Pose::REST }; self.top.spring(to, 1.0, 260.0); self.talk.spring(to, 1.0, 260.0); self.stream.set_vexpand(on); self.talk.set_vexpand(!on);
     }
     pub fn call(self: &Rc<Self>, on: bool) { self.calling.set(on); if !on { if self.open.get() { self.look(false) } self.mine.iter().for_each(|f| f.voice(0.0)) } let to = if on { Pose::REST } else { Pose { open: 0.0, y: 10.0, alpha: 0.0, scale: 0.96, x: 0.0 } }; self.line.spring(to, 0.78, 300.0); self.voice.spring(to, 0.78, 300.0) }
@@ -126,7 +126,7 @@ impl Nook {
         if !on && !m.is_visible() { return } m.set_can_target(on); self.shade.set_can_target(on); self.room.spring(if on { Pose { scale: 0.955, ..Pose::REST } } else { Pose::REST }, 0.9, 260.0); self.shade.spring(Pose { alpha: on as u8 as f64, ..Pose::REST }, 1.0, 260.0);
         if on { m.set_visible(true); m.spring(Pose::REST, 0.8, 300.0) } else { let x = m.clone(); m.ease(HIGH, 170, move || if !x.can_target() { x.set_visible(false) }); self.chat.text.grab_focus(); }
     }
-    pub fn color(&self, i: usize) { self.tint.load_from_string(&format!("@define-color nook {};", COLORS[i].1)) }
+    pub fn color(&self, i: usize) { self.tint.load_from_string(&format!("@define-color alcove {};", COLORS[i].1)) }
 
     /// Two made-up voices taking turns, so the rings have something to follow.
     fn chatter(self: &Rc<Self>) {
@@ -151,14 +151,14 @@ fn settings() -> (Motion, Vec<gtk::Button>, gtk::Switch, gtk::Button) {
 }
 fn invite() -> (Motion, gtk::Button) {
     let c = col(12, "sheet"); c.set_width_request(460); let (h, b) = head(t("Add a friend")); c.append(&h); let l = label(t("Send this code to your friend. You only need it once."), "quiet"); l.set_wrap(true); c.append(&l);
-    let r = row(8, "code"); let k = label("nook-7F3K-PLUM-29XD", "mono"); k.set_hexpand(true); k.set_selectable(true); r.append(&k); let copy = icon("edit-copy-symbolic", t("Copy")); r.append(&copy);
-    copy.connect_clicked(|b| { b.clipboard().set_text("nook-7F3K-PLUM-29XD"); b.set_icon_name("object-select-symbolic"); b.add_css_class("done"); let b = b.clone(); glib::timeout_add_local_once(Duration::from_millis(1400), move || { b.set_icon_name("edit-copy-symbolic"); b.remove_css_class("done") }); }); c.append(&r);
-    c.append(&label(t("Or paste the code you got"), "quiet")); let e = gtk::Entry::builder().placeholder_text("nook-…").build(); c.append(&e); let m = Motion::new(&c); m.set_halign(gtk::Align::Center); m.set_valign(gtk::Align::Center); (m, b)
+    let r = row(8, "code"); let k = label("alcove-7F3K-PLUM-29XD", "mono"); k.set_hexpand(true); k.set_selectable(true); r.append(&k); let copy = icon("edit-copy-symbolic", t("Copy")); r.append(&copy);
+    copy.connect_clicked(|b| { b.clipboard().set_text("alcove-7F3K-PLUM-29XD"); b.set_icon_name("object-select-symbolic"); b.add_css_class("done"); let b = b.clone(); glib::timeout_add_local_once(Duration::from_millis(1400), move || { b.set_icon_name("edit-copy-symbolic"); b.remove_css_class("done") }); }); c.append(&r);
+    c.append(&label(t("Or paste the code you got"), "quiet")); let e = gtk::Entry::builder().placeholder_text("alcove-…").build(); c.append(&e); let m = Motion::new(&c); m.set_halign(gtk::Align::Center); m.set_valign(gtk::Align::Center); (m, b)
 }
 
 /// What the made-up friend is streaming.
 fn picture() -> gdk::Paintable {
-    if let Some(p) = std::env::var_os("NOOK_PICTURE").and_then(|f| gdk::Texture::from_filename(f).ok()) { return p.upcast() }
+    if let Some(p) = std::env::var_os("ALCOVE_PICTURE").and_then(|f| gdk::Texture::from_filename(f).ok()) { return p.upcast() }
     let s = gtk::Snapshot::new(); let r = gtk::graphene::Rect::new(0.0, 0.0, 1600.0, 900.0); let c = |a: f32, b: f32, d: f32| gdk::RGBA::new(a, b, d, 1.0);
     s.append_linear_gradient(&r, &gtk::graphene::Point::new(0.0, 0.0), &gtk::graphene::Point::new(1600.0, 900.0), &[gtk::gsk::ColorStop::new(0.0, c(0.2, 0.16, 0.5)), gtk::gsk::ColorStop::new(0.55, c(0.75, 0.33, 0.5)), gtk::gsk::ColorStop::new(1.0, c(1.0, 0.65, 0.42))]); s.to_paintable(None).expect("a picture")
 }

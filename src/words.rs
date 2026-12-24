@@ -45,7 +45,7 @@ const SV: &[(&str, &str)] = &[
 ];
 fn swedish() -> bool {
     static S: OnceLock<bool> = OnceLock::new();
-    *S.get_or_init(|| ["NOOK_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).is_some_and(|v| v.starts_with("sv")))
+    *S.get_or_init(|| ["ALCOVE_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).is_some_and(|v| v.starts_with("sv")))
 }
 pub fn t(s: &'static str) -> &'static str { if swedish() { SV.iter().find(|w| w.0 == s).map_or(s, |w| w.1) } else { s } }
 pub fn t1(s: &'static str, a: &str) -> String { t(s).replace("{}", a) }

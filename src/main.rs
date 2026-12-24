@@ -9,7 +9,7 @@ mod film;
 use adw::prelude::*;
 
 fn main() -> gtk::glib::ExitCode {
-    let app = adw::Application::builder().application_id("io.github.dazfasta.Nook").build();
+    let app = adw::Application::builder().application_id("io.github.dazfasta.Alcove").build();
     app.connect_startup(|_| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         let css = gtk::CssProvider::new();
@@ -18,7 +18,7 @@ fn main() -> gtk::glib::ExitCode {
     });
     app.connect_activate(|app| {
         if let Some(w) = app.active_window() { return w.present() }
-        let w = window::Nook::new(app);
+        let w = window::Alcove::new(app);
         #[cfg(feature = "film")]
         film::run(&w);
         w.win.present();
