@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Nook
+Comment=A private place for two: chat, voice and streaming
+Comment[sv]=En privat plats för två: chatt, röst och stream
+Exec=nook
+Icon=io.github.dazfasta.Nook
+Categories=Network;InstantMessaging;
+StartupWMClass=io.github.dazfasta.Nook
+StartupNotify=true
