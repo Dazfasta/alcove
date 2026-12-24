@@ -1,0 +1,18 @@
+[package]
+name = "nook"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "A private place for two: chat, voice and streaming, without a server"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+
+[features]
+film = []            # only for making pictures of the app on a hidden screen
+
+[profile.release]
+lto = "thin"
+strip = true
+panic = "abort"
