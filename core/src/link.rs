@@ -1,0 +1,143 @@
+//! The encrypted connection, and how to get it through two routers without help from a server.
+//!
+//! Only TLS 1.3, only the hybrid X25519 + ML-KEM-768 key exchange (both would have to be broken), and only with the one
+//! key we expect. New keys for every connection, and nothing is kept that could open an old one.
+use crate::{Error, Result, keys::{Me, Public, Secret}, place::{self, Note, Side}, wire::Wire};
+use mainline::{Dht, async_dht::AsyncDht};
+use quinn::{Connection, Endpoint, EndpointConfig, TokioRuntime, TransportConfig, VarInt, crypto::rustls::{QuicClientConfig, QuicServerConfig}};
+use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, SignatureScheme, client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier}, crypto::{CryptoProvider, aws_lc_rs as lc, verify_tls13_signature_with_raw_key}, pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime}, server::danger::{ClientCertVerified, ClientCertVerifier}, sign::CertifiedKey};
+use std::{net::SocketAddr, sync::{Arc, RwLock}, time::{Duration, Instant}};
+use tokio::{sync::mpsc, task::JoinSet, time::{sleep, timeout}};
+
+const TALK: &[u8] = b"alcove/1";
+const HEAD: [u8; 12] = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];      // what comes before an Ed25519 key
+
+/// Whose keys we accept. Everybody else is turned away before a single word is said.
+#[derive(Debug, Clone)]
+struct Only { friends: Arc<RwLock<Vec<Public>>>, how: Arc<CryptoProvider> }
+impl Only {
+    fn look(&self, c: &CertificateDer) -> std::result::Result<(), rustls::Error> { if c.strip_prefix(&HEAD).is_some_and(|k| self.friends.read().unwrap().iter().any(|f| f == k)) { Ok(()) } else { Err(CertificateError::ApplicationVerificationFailure.into()) } }
+    fn sig(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> { verify_tls13_signature_with_raw_key(m, &SubjectPublicKeyInfoDer::from(c.as_ref()), d, &self.how.signature_verification_algorithms) }
+}
+impl ServerCertVerifier for Only {
+    fn verify_server_cert(&self, c: &CertificateDer, _: &[CertificateDer], _: &ServerName, _: &[u8], _: UnixTime) -> std::result::Result<ServerCertVerified, rustls::Error> { self.look(c).map(|_| ServerCertVerified::assertion()) }
+    fn verify_tls12_signature(&self, _: &[u8], _: &CertificateDer, _: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> { Err(rustls::Error::General("TLS 1.3 only".into())) }
+    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> { self.sig(m, c, d) }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> { vec![SignatureScheme::ED25519] }
+    fn requires_raw_public_keys(&self) -> bool { true }
+}
+impl ClientCertVerifier for Only {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] { &[] }
+    fn verify_client_cert(&self, c: &CertificateDer, _: &[CertificateDer], _: UnixTime) -> std::result::Result<ClientCertVerified, rustls::Error> { self.look(c).map(|_| ClientCertVerified::assertion()) }
+    fn verify_tls12_signature(&self, _: &[u8], _: &CertificateDer, _: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> { Err(rustls::Error::General("TLS 1.3 only".into())) }
+    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> { self.sig(m, c, d) }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> { vec![SignatureScheme::ED25519] }
+    fn requires_raw_public_keys(&self) -> bool { true }
+}
+
+fn configs(me: &Me, friends: Arc<RwLock<Vec<Public>>>) -> Result<(quinn::ServerConfig, quinn::ClientConfig)> { configs_with(me, friends, vec![lc::kx_group::X25519MLKEM768]) }
+fn configs_with(me: &Me, friends: Arc<RwLock<Vec<Public>>>, kx_groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>) -> Result<(quinn::ServerConfig, quinn::ClientConfig)> {
+    let how = Arc::new(CryptoProvider { kx_groups, ..lc::default_provider() });
+    let key = lc::sign::any_eddsa_type(&PrivatePkcs8KeyDer::from(me.pkcs8()))?; let mut spki = HEAD.to_vec(); spki.extend(me.public()); let mine = Arc::new(CertifiedKey::new(vec![CertificateDer::from(spki)], key)); let only = Arc::new(Only { friends, how: how.clone() });
+    let mut s = rustls::ServerConfig::builder_with_provider(how.clone()).with_protocol_versions(&[&rustls::version::TLS13])?.with_client_cert_verifier(only.clone()).with_cert_resolver(Arc::new(rustls::server::AlwaysResolvesServerRawPublicKeys::new(mine.clone())));
+    s.alpn_protocols = vec![TALK.to_vec()]; s.send_tls13_tickets = 0; s.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    let mut c = rustls::ClientConfig::builder_with_provider(how).with_protocol_versions(&[&rustls::version::TLS13])?.dangerous().with_custom_certificate_verifier(only).with_client_cert_resolver(Arc::new(rustls::client::AlwaysResolvesClientRawPublicKeys::new(mine)));
+    c.alpn_protocols = vec![TALK.to_vec()]; c.resumption = rustls::client::Resumption::disabled(); c.enable_sni = false;
+    let mut t = TransportConfig::default(); t.keep_alive_interval(Some(Duration::from_secs(8))).max_idle_timeout(Some(VarInt::from_u32(20_000).into())); let t = Arc::new(t);
+    let mut s = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(s)?)); s.transport_config(t.clone()); let mut c = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(c)?)); c.transport_config(t); Ok((s, c))
+}
+fn whose(c: &Connection) -> Option<Public> { c.peer_identity()?.downcast::<Vec<CertificateDer>>().ok()?.first()?.strip_prefix(&HEAD)?.try_into().ok() }
+
+/// A friend, or somebody who is about to become one (`who` is not known yet the first time).
+#[derive(Clone, Debug)]
+pub struct Friend { pub secret: Secret, pub side: Side, pub who: Option<Public> }
+/// What is going on, for the little dot in the window.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step { Starting, Looking { seen_from_outside: bool, steady: bool }, Knocking, Connected }
+
+pub struct Link { pub end: Endpoint, wire: Arc<Wire>, dht: AsyncDht, map: Option<portmapper::Client>, me: Me, friends: Arc<RwLock<Vec<Public>>> }
+pub struct Setup { pub port: u16, pub bootstrap: Option<Vec<String>>, pub ask_router: bool }
+impl Default for Setup { fn default() -> Self { Setup { port: 0, bootstrap: None, ask_router: true } } }
+
+impl Link {
+    pub fn new(me: Me, set: Setup) -> Result<Self> {
+        let wire = Wire::open(set.port)?; let friends = Arc::new(RwLock::new(vec![])); let (s, c) = configs(&me, friends.clone())?;
+        let mut end = Endpoint::new_with_abstract_socket(EndpointConfig::default(), Some(s), wire.clone(), Arc::new(TokioRuntime))?; end.set_default_client_config(c);
+        let mut b = Dht::builder(); if let Some(x) = &set.bootstrap { b.bootstrap(x); } let dht = b.build()?.as_async();
+        let map = set.ask_router.then(|| { let m = portmapper::Client::default(); if let Some(p) = std::num::NonZeroU16::new(wire.port()) { m.update_local_port(p) } m.procure_mapping(); m });
+        Ok(Link { end, wire, dht, map, me, friends })
+    }
+    pub fn me(&self) -> &Me { &self.me }
+    async fn addresses(&self) -> (Vec<SocketAddr>, Option<bool>) {
+        let out = self.wire.outside(&self.dht).await; let mut v = vec![]; if let Some(m) = &self.map && let Some(a) = *m.watch_external_address().borrow() { v.push(SocketAddr::V4(a)) } if let Some((a, _)) = out { v.push(a) } v.extend(self.wire.inside()); let mut seen = vec![]; for a in v { if !seen.contains(&a) { seen.push(a) } } (seen, out.map(|o| o.1))
+    }
+    /// The address a friend sees.
+    pub async fn seen_as(&self) -> Option<SocketAddr> { self.wire.outside(&self.dht).await.map(|a| a.0) }
+
+    /// Finds the friend and connects. Keeps trying for as long as it takes, and gently when it takes long.
+    pub async fn meet(&self, f: &Friend, tell: impl Fn(Step)) -> Result<(Connection, Public)> {
+        tell(Step::Starting); if let Some(w) = f.who { self.allow(w) } self.dht.bootstrapped().await;
+        let (found, mut finds) = mpsc::channel::<Connection>(8); let begun = Instant::now(); let mut knocks: JoinSet<()> = JoinSet::new(); let (mut left, mut mine): (Option<Instant>, Vec<SocketAddr>) = (None, vec![]); let mut theirs: Option<Note> = None;
+        // letting somebody in and knocking go on at the same time: both routers have to see their own side speak first
+        let door = { let (end, found) = (self.end.clone(), found.clone()); tokio::spawn(async move { while let Some(i) = end.accept().await { let found = found.clone(); tokio::spawn(async move { if let Ok(Ok(c)) = timeout(Duration::from_secs(8), i).await { let _ = found.send(c).await; } }); } }) };
+        let _shut = Abort(door);
+        let search = async {
+            loop {
+                let (now, steady) = self.addresses().await;
+                if !now.is_empty() && (now != mine || left.is_none_or(|t| t.elapsed() > Duration::from_secs(600))) { let n = Note { who: self.me.public(), at: place::now(), addrs: now.clone() }; if place::leave(&self.dht, &f.secret, f.side, &n).await.is_ok() { left = Some(Instant::now()); mine = now } }
+                if theirs.is_none() { tell(Step::Looking { seen_from_outside: steady.is_some(), steady: steady.unwrap_or(false) }) }
+                if let Some(n) = place::look(&self.dht, &f.secret, f.side.other()).await && n.who != self.me.public() && f.who.is_none_or(|w| w == n.who) { if theirs.as_ref() != Some(&n) { self.allow(n.who); theirs = Some(n) } }
+                if let Some(n) = &theirs { tell(Step::Knocking); for a in n.addrs.iter().copied() { if mine.contains(&a) { continue } let (end, wire, found) = (self.end.clone(), self.wire.clone(), found.clone());
+                    knocks.spawn(async move { for _ in 0..8 { wire.poke(a, &[0]); sleep(Duration::from_millis(120)).await } if let Ok(k) = end.connect(a, "alcove") && let Ok(Ok(c)) = timeout(Duration::from_secs(7), k).await { let _ = found.send(c).await; } }); } }
+                while knocks.try_join_next().is_some() {}
+                sleep(Duration::from_secs(if begun.elapsed() < Duration::from_secs(300) { 4 } else { 15 })).await
+            }
+        };
+        let agree = async {
+            let mut waiting: JoinSet<Option<(Connection, Public)>> = JoinSet::new();
+            loop { tokio::select! {
+                Some(c) = finds.recv() => { let Some(w) = whose(&c) else { continue }; if f.who.is_some_and(|x| x != w) { continue } let first = self.me.public() < w;
+                    if first { if let Some(r) = shake(c, w, true).await { return r } } else { waiting.spawn(shake(c, w, false)); } }
+                Some(Ok(Some(r))) = waiting.join_next(), if !waiting.is_empty() => return r,
+            } }
+        };
+        tokio::select! { r = agree => { tell(Step::Connected); Ok(r) } _ = search => Err(Error::from("stopped")) }
+    }
+    fn allow(&self, w: Public) { let mut f = self.friends.write().unwrap(); if !f.contains(&w) { f.push(w) } }
+}
+struct Abort(tokio::task::JoinHandle<()>);
+impl Drop for Abort { fn drop(&mut self) { self.0.abort() } }
+
+/// Knocking from both sides can give two connections. The one with the lower key picks one, and the other follows.
+async fn shake(c: Connection, w: Public, pick: bool) -> Option<(Connection, Public)> {
+    let go = async { let mut b = [0u8; 2]; if pick { let (mut s, mut r) = c.open_bi().await.ok()?; s.write_all(b"hi").await.ok()?; s.finish().ok()?; r.read_exact(&mut b).await.ok()?; } else { let (mut s, mut r) = c.accept_bi().await.ok()?; r.read_exact(&mut b).await.ok()?; s.write_all(b"hi").await.ok()?; s.finish().ok()?; let _ = s.stopped().await; } (&b == b"hi").then_some(()) };
+    let ok = timeout(Duration::from_secs(if pick { 4 } else { 30 }), go).await.ok().flatten().is_some(); if ok { Some((c, w)) } else { c.close(0u32.into(), b""); None }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*; use crate::keys::Code;
+    pub fn pair() -> (Friend, Friend) { let s = Code::new().secret(); (Friend { secret: s, side: Side::A, who: None }, Friend { secret: s, side: Side::B, who: None }) }
+    fn set(net: &mainline::Testnet) -> Setup { Setup { port: 0, bootstrap: Some(net.bootstrap.clone()), ask_router: false } }
+    #[tokio::test(flavor = "multi_thread")] async fn two_find_each_other_and_talk() {
+        let net = mainline::Testnet::new(20).unwrap(); let (a, b) = (Link::new(Me::new(), set(&net)).unwrap(), Link::new(Me::new(), set(&net)).unwrap()); let (fa, fb) = pair();
+        let (x, y) = timeout(Duration::from_secs(60), async { tokio::join!(a.meet(&fa, |s| println!("a {s:?}")), b.meet(&fb, |s| println!("b {s:?}"))) }).await.expect("in time"); let ((x, wx), (y, wy)) = (x.unwrap(), y.unwrap());
+        assert_eq!((wx, wy), (b.me().public(), a.me().public())); let mut s = x.open_uni().await.unwrap(); s.write_all(b"hello").await.unwrap(); s.finish().unwrap(); let mut r = y.accept_uni().await.unwrap(); assert_eq!(r.read_to_end(99).await.unwrap(), b"hello");
+        x.send_datagram(b"voice"[..].into()).unwrap(); assert_eq!(&y.read_datagram().await.unwrap()[..], b"voice");
+    }
+    async fn direct(friends: Vec<Public>, guest: Me, host: &Me) -> std::result::Result<Connection, quinn::ConnectionError> {
+        let (s, _) = configs(host, Arc::new(RwLock::new(friends))).unwrap(); let h = Endpoint::server(s, "127.0.0.1:0".parse().unwrap()).unwrap(); let at = h.local_addr().unwrap(); tokio::spawn(async move { if let Some(i) = h.accept().await && let Ok(c) = i.await { c.closed().await; } });
+        let (_, c) = configs(&guest, Arc::new(RwLock::new(vec![host.public()]))).unwrap(); let mut g = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap(); g.set_default_client_config(c); let c = g.connect(at, "alcove").unwrap().await?; tokio::select! { e = c.closed() => Err(e), _ = sleep(Duration::from_millis(400)) => Ok(c) }
+    }
+    #[tokio::test] async fn a_stranger_is_turned_away() { let (host, guest, other) = (Me::new(), Me::new(), Me::new()); assert!(direct(vec![guest.public()], guest.clone(), &host).await.is_ok()); assert!(direct(vec![other.public()], guest, &host).await.is_err()) }
+    #[tokio::test] async fn an_impostor_is_not_believed() {
+        let (host, guest, liar) = (Me::new(), Me::new(), Me::new()); let (s, _) = configs(&liar, Arc::new(RwLock::new(vec![guest.public()]))).unwrap(); let h = Endpoint::server(s, "127.0.0.1:0".parse().unwrap()).unwrap(); let at = h.local_addr().unwrap(); tokio::spawn(async move { while let Some(i) = h.accept().await { let _ = i.await; } });
+        let (_, c) = configs(&guest, Arc::new(RwLock::new(vec![host.public()]))).unwrap(); let mut g = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap(); g.set_default_client_config(c); assert!(g.connect(at, "alcove").unwrap().await.is_err());
+    }
+    #[tokio::test] async fn without_post_quantum_there_is_no_connection() {
+        let (host, guest) = (Me::new(), Me::new()); let (s, _) = configs(&host, Arc::new(RwLock::new(vec![guest.public()]))).unwrap(); let h = Endpoint::server(s, "127.0.0.1:0".parse().unwrap()).unwrap(); let at = h.local_addr().unwrap(); tokio::spawn(async move { while let Some(i) = h.accept().await { let _ = i.await; } });
+        for (kx, works) in [(lc::kx_group::X25519MLKEM768, true), (lc::kx_group::X25519, false)] {
+            let (_, c) = configs_with(&guest, Arc::new(RwLock::new(vec![host.public()])), vec![kx]).unwrap(); let mut g = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap(); g.set_default_client_config(c); assert_eq!(g.connect(at, "alcove").unwrap().await.is_ok(), works);
+        }
+    }
+}

@@ -9,6 +9,8 @@ description = "A private place for two: chat, voice and streaming, without a ser
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 
+alcove-core = { path = "core" }
+
 [features]
 film = []            # only for making pictures of the app on a hidden screen
 
@@ -16,3 +18,6 @@ film = []            # only for making pictures of the app on a hidden screen
 lto = "thin"
 strip = true
 panic = "abort"
+
+[workspace]
+members = ["core"]

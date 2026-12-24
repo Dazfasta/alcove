@@ -1,0 +1,16 @@
+[package]
+name = "alcove-core"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "How two Alcoves find each other and talk, without a server"
+
+[dependencies]
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
+aws-lc-rs = "1"
+mainline = { version = "8", features = ["async"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync"] }
+blake3 = "1"
+chacha20poly1305 = "0.11"
+portmapper = { version = "0.20", default-features = false }
