@@ -1,0 +1,84 @@
+//! Talking, the soundboard, and listening to something together. GStreamer does the work; what comes out is small Opus
+//! packets that go the short way straight to the friend, inside the encrypted connection.
+use crate::words::t;
+use alcove_core::node::Air;
+use gst::{glib, prelude::*};
+use std::{cell::{Cell, RefCell}, path::PathBuf, rc::Rc, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Instant};
+
+const VOICE: u8 = 1; const MUSIC: u8 = 2;
+/// Every new song starts a new sound with its own numbering. Here they are sewn together into one, so the friend's side never stumbles.
+struct Sew { seq: u16, first: Option<u32>, base: u32, last: Instant }
+impl Sew { fn on(&mut self, p: &mut [u8]) { if p.len() < 12 { return } let ts = u32::from_be_bytes([p[4], p[5], p[6], p[7]]); if self.first.is_none() { self.base = self.base.wrapping_add((self.last.elapsed().as_secs_f64() * 48000.0) as u32 + 960); self.last = Instant::now(); self.first = Some(ts); } self.seq = self.seq.wrapping_add(1); p[2..4].copy_from_slice(&self.seq.to_be_bytes()); let now = self.base.wrapping_add(ts.wrapping_sub(self.first.unwrap())); p[4..8].copy_from_slice(&now.to_be_bytes()); p[8..12].copy_from_slice(&0xA1C0u32.to_be_bytes()) } }
+
+struct Line { pipe: gst::Pipeline, _watch: gst::bus::BusWatchGuard }
+impl Drop for Line { fn drop(&mut self) { let _ = self.pipe.set_state(gst::State::Null); } }
+type Heard = Rc<dyn Fn(Event)>;
+#[derive(Debug, Clone)]
+pub enum Event { Mine(f64), Theirs(f64), Music(f64), Ended, Wrong(String) }
+pub struct Sound { air: Air, call: RefCell<Option<Line>>, song: RefCell<Option<Line>>, muted: Arc<AtomicBool>, sew: Arc<Mutex<Sew>>, tell: Heard, deaf: Cell<bool>, voice_volume: Cell<f64>, music_volume: Cell<f64>, pub clean: Cell<bool>, folder: PathBuf }
+#[derive(Clone, Debug, PartialEq)]
+pub struct App { pub name: String, pub what: String, serial: String }
+#[derive(Clone, Debug)]
+pub enum Play { File(PathBuf), App(App) }
+
+/// For tests: a made-up microphone, and nothing comes out of the speakers.
+fn fake() -> bool { std::env::var_os("ALCOVE_FAKE").is_some() }
+fn speaker(name: &str) -> String { if fake() { "fakesink sync=true".into() } else { format!("pulsesink client-name=Alcove stream-properties=\"props,media.name=\\\"{name}\\\"\" buffer-time=60000 latency-time=10000") } }
+fn loud(db: f64) -> f64 { ((db + 52.0) / 36.0).clamp(0.0, 1.0) }
+
+impl Sound {
+    pub fn new(air: Air, folder: PathBuf, tell: impl Fn(Event) + 'static) -> Rc<Self> { let _ = std::fs::create_dir_all(&folder); Rc::new(Sound { air, call: RefCell::default(), song: RefCell::default(), muted: Default::default(), sew: Arc::new(Mutex::new(Sew { seq: 0, first: None, base: 0, last: Instant::now() })), tell: Rc::new(tell), deaf: Cell::new(false), voice_volume: Cell::new(1.0), music_volume: Cell::new(0.7), clean: Cell::new(true), folder }) }
+    fn line(&self, s: &str, music: bool) -> Result<Line, String> {
+        gst::init().map_err(|e| e.to_string())?; let pipe = gst::parse::launch(s).map_err(|e| e.to_string())?.downcast::<gst::Pipeline>().map_err(|_| "no pipeline")?; let tell = self.tell.clone();
+        let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { match m.view() {
+            gst::MessageView::Element(e) => if let Some(s) = e.structure().filter(|s| s.name() == "level") && let Ok(a) = s.get::<glib::ValueArray>("rms") { let db = a.iter().filter_map(|v| v.get::<f64>().ok()).fold(-200.0, f64::max); match e.src().map(|s| s.name().to_string()).as_deref() { Some("mylevel") => tell(Event::Mine(loud(db))), Some("theirlevel") => tell(Event::Theirs(loud(db))), Some("musiclevel") => tell(Event::Music(loud(db))), _ => {} } },
+            gst::MessageView::Eos(_) if music => tell(Event::Ended), gst::MessageView::Error(e) => tell(if music { Event::Ended } else { Event::Wrong(e.error().to_string()) }), _ => {} } glib::ControlFlow::Continue }).map_err(|e| e.to_string())?;
+        Ok(Line { pipe, _watch: watch })
+    }
+    fn outlet(&self, l: &Line, kind: u8) { let (air, muted, sew) = (self.air.clone(), self.muted.clone(), self.sew.clone()); if let Some(o) = l.pipe.by_name("out").and_downcast::<gst_app::AppSink>() { o.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |s| { let x = s.pull_sample().map_err(|_| gst::FlowError::Eos)?; if kind == VOICE && muted.load(Ordering::Relaxed) { return Ok(gst::FlowSuccess::Ok) } if let Some(m) = x.buffer().and_then(|b| b.map_readable().ok()) { let mut p = Vec::with_capacity(m.len() + 1); p.push(kind); p.extend_from_slice(&m); if kind == MUSIC { sew.lock().unwrap().on(&mut p[1..]) } air.send(p) } Ok(gst::FlowSuccess::Ok) }).build()) } }
+
+    pub fn join(&self) -> Result<(), String> {
+        if self.call.borrow().is_some() { return Ok(()) } let mic = if fake() { "audiotestsrc is-live=true wave=ticks tick-interval=300000000 volume=0.6" } else { "pulsesrc client-name=Alcove buffer-time=40000 latency-time=10000" }; let caps = "application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload="; let n = self.clean.get(); gst::init().map_err(|e| e.to_string())?;
+        // some Linuxes leave the cleaning out; then the voice goes as it is
+        let (wash, probe) = if gst::ElementFactory::find("webrtcdsp").is_some() { (format!("webrtcdsp name=dsp probe=probe echo-cancel={n} noise-suppression={n} noise-suppression-level=high gain-control=true high-pass-filter=true ! "), "webrtcechoprobe name=probe ! ") } else { (String::new(), "") };
+        let s = format!("{mic} ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! valve name=gate ! {wash}level name=mylevel interval=80000000 ! audioconvert ! opusenc bitrate=96000 audio-type=voice inband-fec=true packet-loss-percentage=8 frame-size=20 ! rtpopuspay pt=96 ! appsink name=out sync=false max-buffers=25 drop=true \
+            audiomixer name=mix force-live=true ignore-inactive-pads=true latency=20000000 ! audioconvert ! audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved ! {probe}{} \
+            audiotestsrc is-live=true wave=silence ! audio/x-raw,rate=48000,channels=2 ! mix. \
+            appsrc name=voice is-live=true format=time do-timestamp=true max-buffers=100 leaky-type=downstream caps=\"{caps}96\" ! rtpjitterbuffer latency=60 do-lost=true ! rtpopusdepay ! opusdec plc=true use-inband-fec=true ! audioconvert ! audioresample ! level name=theirlevel interval=80000000 ! volume name=vv ! queue ! mix. \
+            appsrc name=music is-live=true format=time do-timestamp=true max-buffers=200 leaky-type=downstream caps=\"{caps}97\" ! rtpjitterbuffer latency=160 do-lost=true ! rtpopusdepay ! opusdec plc=true ! audioconvert ! audioresample ! level name=musiclevel interval=80000000 ! volume name=mv ! queue ! mix.", speaker("Alcove"));
+        let l = self.line(&s, false)?; self.outlet(&l, VOICE); let src = |n: &str| l.pipe.by_name(n).and_downcast::<gst_app::AppSrc>().ok_or("no source"); let (v, m) = (src("voice")?, src("music")?);
+        self.air.listen(Some(Box::new(move |b| if let Some((k, p)) = b.split_first() && p.len() > 12 && p.len() < 4000 { let a = match *k { VOICE => &v, MUSIC => &m, _ => return }; let _ = a.push_buffer(gst::Buffer::from_slice(p.to_vec())); })));
+        l.pipe.set_state(gst::State::Playing).map_err(|_| t("The microphone or the speakers cannot be opened").to_string())?; self.call.replace(Some(l)); self.volumes(); self.mute(self.muted.load(Ordering::Relaxed)); Ok(())
+    }
+    pub fn leave(&self) { self.air.listen(None); self.stop(); self.call.take(); }
+    /// Muted means nothing leaves this computer, and nothing is worked out for nothing either.
+    pub fn mute(&self, y: bool) { self.muted.store(y, Ordering::Relaxed); if let Some(g) = self.call.borrow().as_ref().and_then(|l| l.pipe.by_name("gate")) { g.set_property("drop", y) } }
+    pub fn deafen(&self, y: bool) { self.deaf.set(y); self.volumes() }
+    pub fn voice_volume(&self, v: f64) { self.voice_volume.set(v); self.volumes() }
+    pub fn music_volume(&self, v: f64) { self.music_volume.set(v); self.volumes() }
+    fn volumes(&self) { if let Some(l) = &*self.call.borrow() { for (n, v) in [("vv", self.voice_volume.get()), ("mv", self.music_volume.get())] { if let Some(e) = l.pipe.by_name(n) { e.set_property("volume", if self.deaf.get() { 0.0 } else { v }) } } } }
+
+    /// Plays something for both. A file is heard here too; an app is already heard here.
+    pub fn play(&self, p: &Play) -> Result<(), String> {
+        self.stop(); let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\""); let send = "opusenc bitrate=160000 audio-type=generic frame-size=20 ! rtpopuspay pt=97 ! appsink name=out sync=true max-buffers=50"; let raw = "audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2";
+        let s = match p { Play::File(f) => format!("filesrc location=\"{}\" ! decodebin3 ! {raw} ! tee name=t t. ! queue ! {send} t. ! queue ! volume volume={:.2} ! {}", q(&f.to_string_lossy()), self.music_volume.get(), speaker("Alcove")),
+            // never let PipeWire pick something else, such as the microphone, when the app goes away
+            Play::App(a) => format!("pipewiresrc target-object=\"{}\" do-timestamp=true client-name=Alcove stream-properties=\"props,node.dont-reconnect=true,node.dont-fallback=true,node.dont-move=true,media.role=Music\" ! {raw} ! {}", q(&a.serial), send.replace("sync=true", "sync=false")) };
+        let l = self.line(&s, true)?; self.sew.lock().unwrap().first = None; self.outlet(&l, MUSIC); l.pipe.set_state(gst::State::Playing).map_err(|_| "cannot be played".to_string())?; self.song.replace(Some(l)); Ok(())
+    }
+    pub fn stop(&self) { self.song.take(); }
+
+    /// The soundboard: a few of our own, and whatever you put in the folder.
+    pub fn board(&self) -> Vec<(String, PathBuf)> {
+        let own: [(&str, &[u8]); 4] = [("Pop", include_bytes!("../data/sounds/Pop.ogg")), ("Boing", include_bytes!("../data/sounds/Boing.ogg")), ("Ba dum tss", include_bytes!("../data/sounds/Ba dum tss.ogg")), ("Air horn", include_bytes!("../data/sounds/Air horn.ogg"))]; if !self.folder.join(".made").exists() { for (n, b) in own { let _ = std::fs::write(self.folder.join(format!("{n}.ogg")), b); } let _ = std::fs::write(self.folder.join(".made"), ""); }
+        let mut v: Vec<_> = std::fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p.clone()))).filter(|x| !x.0.starts_with('.')).collect(); v.sort_by_key(|x| x.0.to_lowercase()); v
+    }
+    pub fn add(&self, f: &std::path::Path) -> Result<(), String> { let n = f.file_name().ok_or("no name")?; if std::fs::metadata(f).map_err(|e| e.to_string())?.len() > 8 << 20 { return Err(t("That sound is too big. 8 MB is the most.").into()) } std::fs::copy(f, self.folder.join(n)).map(|_| ()).map_err(|e| e.to_string()) }
+    pub fn remove(&self, f: &std::path::Path) { if f.parent() == Some(&self.folder) { let _ = std::fs::remove_file(f); } }
+}
+
+/// What is playing on this computer right now.
+pub fn apps() -> Vec<App> {
+    let Ok(o) = std::process::Command::new("pw-dump").output() else { return vec![] }; let Ok(serde_json::Value::Array(all)) = serde_json::from_slice(&o.stdout) else { return vec![] }; let mut v: Vec<App> = vec![];
+    for n in &all { let p = &n["info"]["props"]; let g = |k: &str| p[k].as_str().unwrap_or("").to_string(); if g("media.class") != "Stream/Output/Audio" { continue } let name = [g("application.name"), g("node.name")].into_iter().find(|s| !s.is_empty()).unwrap_or_default(); if name.is_empty() || name == "Alcove" { continue } let serial = p["object.serial"].as_u64().map(|x| x.to_string()).unwrap_or_else(|| g("object.serial")); v.push(App { name, what: g("media.name"), serial }) } v
+}

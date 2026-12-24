@@ -2,6 +2,7 @@ mod chat;
 mod face;
 mod kit;
 mod motion;
+mod sound;
 mod words;
 mod window;
 #[cfg(feature = "film")]

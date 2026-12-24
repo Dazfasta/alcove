@@ -87,3 +87,12 @@ overlay > .msg { transition: background 420ms ease, opacity 300ms ease; } overla
 .empty { padding: 30px; } .choice entry { min-height: 34px; }
 .picture { padding: 0; border: none; box-shadow: none; background: #0f1117; border-radius: 13px; margin-top: 5px; transition: transform 200ms cubic-bezier(.3,1.4,.5,1); } .picture picture { border-radius: 13px; } .picture:hover { transform: scale(1.012); } .picture:active { transform: scale(.985); }
 .filecard { background: #1e222d; border-radius: 13px; padding: 10px 10px 10px 14px; margin-top: 5px; }
+
+.talker { margin: 0 14px 0 28px; padding: 5px 0; color: #c3c7d4; } .muted { color: #ef6b78; }
+.small > button, .ctl > button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 9px; background: none; border: none; box-shadow: none; color: #8b91a6; transition: background 160ms ease, color 160ms ease; } .small > button:hover, .ctl > button:hover, .ctl > button:checked { background: alpha(#fff, .07); color: #fff; } .ctl > button { min-height: 34px; color: #a3a8bc; }
+.line { padding-bottom: 9px; margin-bottom: 9px; border-bottom: 1px solid alpha(#fff, .06); } .callname { color: #6ee7a0; font-weight: 700; font-size: 13.5px; } .hang { color: #ff8d98; } .hang:hover { background: #ef4b5b; color: #fff; }
+.song { background: alpha(@alcove, .13); border-radius: 11px; padding: 6px 6px 6px 11px; font-size: 13px; color: #dfe3f5; } .song scale { padding: 2px 6px; min-height: 14px; }
+popover > contents { background: #1a1d27; border-radius: 16px; padding: 12px; box-shadow: 0 10px 34px alpha(#000, .5), 0 0 0 1px alpha(#fff, .06); border: none; } popover > arrow { background: #1a1d27; border: none; }
+.pad { min-height: 52px; border-radius: 13px; background: #262b39; border: none; box-shadow: none; color: #e4e7f2; font-weight: 600; transition: background 150ms ease, transform 170ms cubic-bezier(.3,1.8,.5,1); } .pad:hover { background: alpha(@alcove, .34); } .pad:active { transform: scale(.91); background: @alcove; }
+.appy { background: #232836; border: none; box-shadow: none; border-radius: 12px; padding: 8px 13px; transition: background 150ms ease; } .appy:hover { background: alpha(@alcove, .3); }
+scale trough { background: alpha(#fff, .14); } scale highlight { background: @alcove; }
