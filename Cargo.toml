@@ -17,7 +17,6 @@ film = []            # only for making pictures of the app on a hidden screen
 [profile.release]
 lto = "thin"
 strip = true
-panic = "abort"
 
 [workspace]
 members = ["core"]
