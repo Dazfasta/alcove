@@ -8,6 +8,7 @@ mod window;
 mod film;
 use adw::prelude::*;
 
+/// `alcove --code NAME` opens with a code ready to send.
 /// ALCOVE_HOME: a folder of its own, so that two can run beside each other for tests. ALCOVE_BOOT: a pretend network.
 fn main() -> gtk::glib::ExitCode {
     let own = std::env::var_os("ALCOVE_HOME").map(std::path::PathBuf::from); let flags = if own.is_some() { gtk::gio::ApplicationFlags::NON_UNIQUE } else { gtk::gio::ApplicationFlags::empty() };
@@ -21,7 +22,8 @@ fn main() -> gtk::glib::ExitCode {
         let keyring = own.is_none(); let home = own.clone().unwrap_or_else(|| gtk::glib::user_data_dir().join("alcove"));
         let w = window::Alcove::new(app, home, keyring, || alcove_core::link::Setup { port: std::env::var("ALCOVE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0), bootstrap: std::env::var("ALCOVE_BOOT").ok().map(|b| vec![b]), ..Default::default() });
         #[cfg(feature = "film")] film::run(&w);
+        let mut a = std::env::args().skip(1); if a.next().as_deref() == Some("--code") { w.code_ready(a.next().unwrap_or_default()) }
         w.win.present(); unsafe { w.win.set_data("alcove", w.clone()) }
     });
-    app.run()
+    app.run_with_args::<&str>(&[])
 }

@@ -97,6 +97,7 @@ impl Alcove {
     }
     fn rename(self: &Rc<Self>, n: &str) { let n = n.trim(); if n.is_empty() || *self.me.borrow() == n { return } self.me.replace(n.into()); self.set_name.set_text(n); self.meet.name.set_text(n); let _ = self.tell.send(Do::Name(n.into())); self.whole() }
     fn add_friend(self: &Rc<Self>) { self.meet.wrong.set_text(""); self.meet.paste.set_text(""); self.meet.pages.set_visible_child_name(if self.friend.borrow().is_some() { "full" } else { "start" }); self.lift(&self.meet.all, true); if self.me.borrow().is_empty() { self.meet.name.grab_focus(); } }
+    pub fn code_ready(self: &Rc<Self>, name: String) { let w = self.clone(); glib::timeout_add_local_once(Duration::from_millis(900), move || if w.friend.borrow().is_none() { if !name.is_empty() { w.meet.name.set_text(&name) } w.add_friend(); w.meet_does(Act::Make) }); }
     fn meet_does(self: &Rc<Self>, a: Act) {
         let named = || { let n = self.meet.name.text().trim().to_string(); if n.is_empty() { self.meet.name.add_css_class("error"); self.meet.name.grab_focus(); false } else { self.meet.name.remove_css_class("error"); self.rename(&n); true } };
         match a {
