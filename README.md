@@ -2,7 +2,7 @@
 
 A private place for two: chat, voice and streaming on Linux, without a server. No embeds, no ads, no tracking, no account.
 
-Early work. The window still shows a made-up friend; the connection in `core/` is real and tested, but not yet joined to it.
+Early work: the chat, pictures and files are real and tested between two windows. Voice and streaming come next.
 
 - `src/` – the window (Rust, GTK 4, libadwaita)
 - `core/` – how two Alcoves find each other and talk

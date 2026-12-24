@@ -66,6 +66,7 @@ impl Face {
         i.size.set(size); i.color.set(color); i.letter.replace(name.chars().next().unwrap_or('?').to_uppercase().collect());
         f.set_valign(gtk::Align::Center); f.set_halign(gtk::Align::Center); f
     }
+    pub fn name(&self, n: &str) { self.imp().letter.replace(n.chars().next().unwrap_or('?').to_uppercase().collect()); self.queue_draw() }
     /// How loud the voice is, 0 to 1. The ring glides there, and nothing runs when it is quiet.
     pub fn voice(&self, level: f64) {
         self.imp().want.set(level);

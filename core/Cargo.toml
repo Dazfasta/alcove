@@ -13,4 +13,8 @@ mainline = { version = "8", features = ["async"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync"] }
 blake3 = "1"
 chacha20poly1305 = "0.11"
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+async-channel = "2"
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
 portmapper = { version = "0.20", default-features = false }

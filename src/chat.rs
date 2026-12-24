@@ -2,19 +2,19 @@
 use crate::{face::{Dots, Face}, kit::*, motion::{Motion, Pose}, words::{t, t1}};
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use std::{cell::{Cell, RefCell}, rc::{Rc, Weak}, time::Duration};
+use alcove_core::{node::{BIGGEST, Do}, talk::{Change, Hash, Id, Msg}};
+use std::{cell::{Cell, RefCell}, collections::HashMap, rc::{Rc, Weak}, sync::Arc, time::{Duration, Instant}};
+pub type Tell = tokio::sync::mpsc::UnboundedSender<Do>;
 
-#[derive(Clone)]
-pub struct Msg { pub id: u64, pub mine: bool, pub text: String, pub at: String, pub answers: Option<u64>, pub likes: Vec<(String, bool, bool)>, pub edited: bool }    // likes: emoji, mine, theirs
-struct Shown { id: u64, all: Motion, body: gtk::Label, likes: gtk::Box, card: gtk::Overlay, when: Option<gtk::Label> }
+struct Shown { id: Id, mine: bool, nr: u64, all: Motion, body: gtk::Label, likes: gtk::Box, card: gtk::Overlay, when: Option<gtk::Label> }
 #[derive(Clone, Copy, PartialEq)]
-enum Doing { Nothing, Answering(u64), Editing(u64) }
+enum Doing { Nothing, Answering(Id), Editing(Id) }
 
 pub struct Chat {
-    pub all: gtk::Box, pub text: gtk::TextView, pub on_news: RefCell<Box<dyn Fn(usize)>>,
+    pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, friend: RefCell<String>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, writes: gtk::Label, day: RefCell<String>,
     list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: Motion, writing: Motion, jump: Motion, stick: Cell<bool>,
-    bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<u64>, held: Cell<bool>,
-    talk: RefCell<Vec<Vec<Msg>>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, next: Cell<u64>, last: Cell<Option<bool>>, me: Weak<Chat>,
+    bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
+    talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<bool>>, me: Weak<Chat>,
 }
 pub const ROOMS: [&str; 3] = ["general", "games", "pictures"];
 const SMALL: Pose = Pose { open: 0.0, x: 0.0, y: 0.0, scale: 0.4, alpha: 0.0 };
@@ -30,14 +30,14 @@ fn markup(s: &str) -> String {
 fn only_emoji(s: &str) -> bool { let n = s.chars().filter(|c| !matches!(c, '\u{fe0f}' | '\u{200d}' | ' ')).count(); n > 0 && n <= 3 && s.chars().all(|c| c as u32 > 0x2190) }
 
 impl Chat {
-    pub fn new() -> Rc<Self> {
+    pub fn new(tell: Tell) -> Rc<Self> {
         let list = col(0, ""); list.set_valign(gtk::Align::End); list.set_vexpand(true); list.set_margin_bottom(8);
         let page = Motion::new(&list); page.set_vexpand(true);
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).min_content_height(120).child(&page).build(); scroll.add_css_class("chat");
         let jb = gtk::Button::new(); jb.add_css_class("jump"); let jr = row(7, ""); jr.append(&label(t("To the latest"), "")); jr.append(&gtk::Image::from_icon_name("go-down-symbolic")); jb.set_child(Some(&jr));
         let jump = Motion::new(&jb); jump.set_halign(gtk::Align::Center); jump.set_valign(gtk::Align::End); jump.set_margin_bottom(10); jump.set_pose(Pose { y: 18.0, alpha: 0.0, scale: 0.9, ..Pose::REST }); jump.set_can_target(false);
         let over = gtk::Overlay::new(); over.set_child(Some(&scroll)); over.add_overlay(&jump); over.set_vexpand(true);
-        let wr = row(7, "writing"); wr.set_margin_start(24); wr.append(&Dots::new()); wr.append(&label(&t1("{} is writing", t("Friend")), "")); wr.set_height_request(24);
+        let wr = row(7, "writing"); wr.set_margin_start(24); wr.append(&Dots::new()); let writes = label("", ""); wr.append(&writes); wr.set_height_request(24);
         let writing = Motion::new(&wr); writing.set_pose(Pose { open: 0.0, y: 8.0, alpha: 0.0, ..Pose::REST });
         let br = row(8, "answer"); let bar_text = label("", ""); bar_text.set_hexpand(true); bar_text.set_ellipsize(gtk::pango::EllipsizeMode::End); br.append(&bar_text); let bx = icon("window-close-symbolic", t("Cancel")); bx.add_css_class("tiny"); br.append(&bx);
         let bar = Motion::new(&br); bar.set_pose(Pose { open: 0.0, y: 14.0, alpha: 0.0, ..Pose::REST });
@@ -54,24 +54,24 @@ impl Chat {
 
         // one little toolbar, moved to the message under the pointer
         let tools = row(1, "tools"); tools.set_halign(gtk::Align::End); tools.set_valign(gtk::Align::Start); tools.set_margin_end(24);
-        let c = Rc::new_cyclic(|me| Chat { all, text, on_news: RefCell::new(Box::new(|_| ())), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
-            talk: RefCell::new(story()), shown: RefCell::default(), at: Cell::new(0), next: Cell::new(100), last: Cell::new(None), me: me.clone() });
-        for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("quick"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e, true) }); c.tools.append(&b) }
+        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), friend: RefCell::default(), delivered: Cell::new(0), files: RefCell::default(), waiting: RefCell::default(), typed: Cell::new(None), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
+            talk: RefCell::default(), shown: RefCell::default(), at: Cell::new(0), last: Cell::new(None), me: me.clone() });
+        for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("quick"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
         let more = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("React")).build(); let mc = gtk::EmojiChooser::new(); more.set_popover(Some(&mc)); c.tools.append(&more);
-        let w = c.me.clone(); mc.connect_emoji_picked(move |_, e| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e, true) });
+        let w = c.me.clone(); mc.connect_emoji_picked(move |_, e| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) });
         let w = c.me.clone(); mc.connect_visible_notify(move |p| if let Some(c) = w.upgrade() { c.held.set(p.is_visible()) });
-        for (n, tip, f) in [("mail-reply-sender-symbolic", "Answer", Chat::answer as fn(&Rc<Chat>, u64)), ("edit-copy-symbolic", "Copy", Chat::copy), ("document-edit-symbolic", "Edit", Chat::edit), ("user-trash-symbolic", "Delete", Chat::delete)] {
+        for (n, tip, f) in [("mail-reply-sender-symbolic", "Answer", Chat::answer as fn(&Rc<Chat>, Id)), ("edit-copy-symbolic", "Copy", Chat::copy), ("document-edit-symbolic", "Edit", Chat::edit), ("user-trash-symbolic", "Delete", Chat::delete)] {
             let b = icon(n, t(tip)); b.add_css_class("tiny"); b.set_widget_name(tip); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c, c.pointed.get()) }); c.tools.append(&b);
         }
         let on = |b: &gtk::Button, f: fn(&Rc<Self>)| { let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c) }); };
-        on(&sb, Self::say); on(&bx, |c| c.stop(true)); on(&jb, |c| { c.stick.set(true); c.down(520) });
-        let w = c.me.clone(); c.text.buffer().connect_changed(move |b| if let Some(c) = w.upgrade() { let any = b.char_count() > 0; c.hint.set_visible(!any); c.send.spring(if any { Pose::REST } else { SMALL }, 0.6, 430.0) });
+        on(&plus, Self::pick); on(&sb, Self::say); on(&bx, |c| c.stop(true)); on(&jb, |c| { c.stick.set(true); c.down(520) });
+        let w = c.me.clone(); c.text.buffer().connect_changed(move |b| if let Some(c) = w.upgrade() { let any = b.char_count() > 0; c.hint.set_visible(!any); c.send.spring(if any { Pose::REST } else { SMALL }, 0.6, 430.0); if any && c.typed.get().is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { c.typed.set(Some(Instant::now())); let _ = c.tell.send(Do::Typing(true)); } if !any && c.typed.take().is_some() { let _ = c.tell.send(Do::Typing(false)); } });
         let k = gtk::EventControllerKey::new(); let w = c.me.clone();
         k.connect_key_pressed(move |_, key, _, m| { let Some(c) = w.upgrade() else { return glib::Propagation::Proceed };
             match key {
                 gdk::Key::Return | gdk::Key::KP_Enter if !m.contains(gdk::ModifierType::SHIFT_MASK) => c.say(),
                 gdk::Key::Escape if c.doing.get() != Doing::Nothing => c.stop(true),
-                gdk::Key::Up if c.text.buffer().char_count() == 0 => { let id = c.talk.borrow()[c.at.get()].iter().rev().find(|m| m.mine).map(|m| m.id); if let Some(id) = id { c.edit(id) } }      // as in Discord: arrow up edits the last one
+                gdk::Key::Up if c.text.buffer().char_count() == 0 => { let id = c.talk.borrow().iter().rev().find(|m| m.mine && m.room as usize == c.at.get() && m.file.is_none()).map(|m| m.id); if let Some(id) = id { c.edit(id) } }      // as in Discord: arrow up edits the last one
                 _ => return glib::Propagation::Proceed } glib::Propagation::Stop });
         c.text.add_controller(k);
         let tx = c.text.clone(); emoji.connect_emoji_picked(move |_, e| { tx.buffer().insert_at_cursor(e); tx.grab_focus(); });
@@ -81,8 +81,31 @@ impl Chat {
         });
         // when the chat gets smaller (a stream opens above it), stay at the newest message
         let w = c.me.clone(); c.scroll.vadjustment().connect_page_size_notify(move |a| if let Some(c) = w.upgrade() && c.stick.get() { a.set_value(a.upper()) });
+        // pictures can be pasted and files dropped
+        let w = c.me.clone(); c.text.connect_paste_clipboard(move |t| if let Some(c) = w.upgrade() { let b = t.clipboard(); if b.formats().contains_type(gdk::Texture::static_type()) && !b.formats().contains_type(glib::Type::STRING) { let w = c.me.clone(); glib::spawn_future_local(async move { if let (Ok(Some(x)), Some(c)) = (b.read_texture_future().await, w.upgrade()) { c.send_bytes("picture.png".into(), x.save_to_png_bytes().to_vec()) } }); } });
+        let d = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY); let w = c.me.clone(); d.connect_drop(move |_, v, _, _| { if let (Ok(l), Some(c)) = (v.get::<gdk::FileList>(), w.upgrade()) { for f in l.files() { c.send_file(f) } } true }); c.all.add_controller(d);
         c.fill(); c
     }
+    pub fn names(self: &Rc<Self>, me: &str, friend: &str) { self.me_name.replace(me.into()); self.friend.replace(friend.into()); self.writes.set_text(&t1("{} is writing", friend)); self.fill() }
+    pub fn start(self: &Rc<Self>, msgs: Vec<Msg>) { self.talk.replace(msgs); self.fill() }
+    fn name(&self, mine: bool) -> String { if mine { self.me_name.borrow().clone() } else { self.friend.borrow().clone() } }
+    pub fn delivered(&self, n: u64) { self.delivered.set(n); for s in self.shown.borrow().iter() { if s.mine && s.nr <= n { s.card.remove_css_class("wait") } } }
+    /// The engine says that something in the conversation changed. Gives the room when it is a new message that isn't shown.
+    pub fn hear(self: &Rc<Self>, c: Change, m: Option<Msg>) -> Option<usize> {
+        match (c, m) {
+            (Change::New(_), Some(m)) => { let here = m.room as usize == self.at.get(); let last = self.talk.borrow().last().is_none_or(|l| (l.at, l.id) < (m.at, m.id)); { let mut t = self.talk.borrow_mut(); let i = t.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); t.insert(i, m.clone()); } if here && last { self.add(&m, true) } else if here { self.fill() } return (!m.mine && !here).then_some(m.room as usize) }
+            (Change::Edited(id), Some(m)) => { self.put(&m); if let Some(x) = self.shown.borrow().iter().find(|x| x.id == id) { x.body.set_markup(&markup(&m.text)); x.body.set_tooltip_text(Some(t("Edited"))); let c = x.card.clone(); c.add_css_class("glow"); glib::timeout_add_local_once(Duration::from_millis(700), move || c.remove_css_class("glow")); } }
+            (Change::Liked(_, e), Some(m)) => { self.put(&m); self.draw_likes(&m, Some(&e)); if self.stick.get() { self.down(260) } }
+            (Change::Gone(id), _) => { self.talk.borrow_mut().retain(|m| m.id != id); self.vanish(id) } _ => {}
+        } None
+    }
+    fn put(&self, m: &Msg) { if let Some(x) = self.talk.borrow_mut().iter_mut().find(|x| x.id == m.id) { *x = m.clone() } }
+    pub fn file(&self, h: Hash, b: Arc<Vec<u8>>) { self.waiting.borrow().iter().filter(|w| w.0 == h).for_each(|w| (w.1)(&b)); self.waiting.borrow_mut().retain(|w| w.0 != h); self.files.borrow_mut().insert(h, b); if self.stick.get() { self.down(260) } }
+    fn want(&self, h: Hash, then: impl Fn(&Arc<Vec<u8>>) + 'static) { if let Some(b) = self.files.borrow().get(&h) { return then(b) } self.waiting.borrow_mut().push((h, Box::new(then))); let _ = self.tell.send(Do::Want(h)); }
+    fn pick(self: &Rc<Self>) { let w = self.me.clone(); gtk::FileDialog::new().open(self.all.root().and_downcast_ref::<gtk::Window>(), gtk::gio::Cancellable::NONE, move |f| if let (Ok(f), Some(c)) = (f, w.upgrade()) { c.send_file(f) }) }
+    fn send_file(self: &Rc<Self>, f: gtk::gio::File) { let w = self.me.clone(); glib::spawn_future_local(async move { let name = f.basename().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); let size = f.query_info_future("standard::size", gtk::gio::FileQueryInfoFlags::NONE, glib::Priority::DEFAULT).await.map_or(0, |i| i.size() as u64); let Some(c) = w.upgrade() else { return }; if size > BIGGEST { return c.too_big() } if let Ok((b, _)) = f.load_contents_future().await { c.send_bytes(name, b.to_vec()) } }); }
+    pub fn too_big(&self) { self.bar_text.set_text(t("That file is too big. 100 MB is the most.")); self.bar.spring(Pose::REST, 0.8, 380.0) }
+    fn send_bytes(&self, name: String, b: Vec<u8>) { let picture = kind(&b).is_some(); let _ = self.tell.send(Do::Send { room: self.at.get() as u8, name, bytes: Arc::new(b), picture }); self.stick.set(true) }
 
     /// To another channel: the page steps aside and the new one comes in from the same direction.
     pub fn go(&self, to: usize) {
@@ -96,65 +119,65 @@ impl Chat {
         let c = t(ROOMS[self.at.get()]); self.hint.set_text(&t1("Message #{}", c)); self.point(None);
         while let Some(x) = self.list.first_child() { self.list.remove(&x) } self.shown.borrow_mut().clear();
         let h = col(4, "msg"); let big = label("#", "big"); big.set_halign(gtk::Align::Start); big.set_xalign(0.5); h.append(&big); h.append(&label(&t1("This is the start of #{}", c), "start")); h.append(&label(t("Links are only text. Nothing is contacted until you click."), "quiet")); self.list.append(&h);
-        let day = row(12, "day"); for i in 0..3 { if i == 1 { day.append(&label(t("Today"), "")) } else { let l = gtk::Separator::new(gtk::Orientation::Horizontal); l.set_hexpand(true); l.set_valign(gtk::Align::Center); day.append(&l) } } self.list.append(&day);
-        self.last.set(None); for m in self.talk.borrow()[self.at.get()].clone() { self.add(&m, false) }
+        self.day.replace(String::new()); self.waiting.borrow_mut().clear();
+        self.last.set(None); let here: Vec<Msg> = self.talk.borrow().iter().filter(|m| m.room as usize == self.at.get()).cloned().collect(); for m in &here[here.len().saturating_sub(300)..] { self.add(m, false) }
         self.stick.set(true); let s = self.scroll.clone(); glib::idle_add_local_once(move || { let a = s.vadjustment(); a.set_value(a.upper()) });
     }
-    fn find(&self, id: u64) -> Option<Msg> { self.talk.borrow().iter().flatten().find(|m| m.id == id).cloned() }
+    fn find(&self, id: Id) -> Option<Msg> { self.talk.borrow().iter().find(|m| m.id == id).cloned() }
 
     fn add(self: &Rc<Self>, m: &Msg, alive: bool) {
-        let first = self.last.replace(Some(m.mine)) != Some(m.mine) || m.answers.is_some(); let (n, c) = if m.mine { (t("You"), ME) } else { (t("Friend"), FRIEND) };
+        let date = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok(); let d = date.as_ref().and_then(|d| d.format("%F").ok()).map(|s| s.to_string()).unwrap_or_default(); let at = date.as_ref().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string()).unwrap_or_default();
+        if *self.day.borrow() != d { let now = glib::DateTime::now_local().ok(); let is = |k: i32| now.as_ref().and_then(|n| n.add_days(k).ok()).and_then(|n| n.format("%F").ok()).is_some_and(|n| n == d.as_str()); let s = if is(0) { t("Today").to_string() } else if is(-1) { t("Yesterday").to_string() } else { date.as_ref().and_then(|x| x.format("%e %B %Y").ok()).map(|s| s.trim().to_string()).unwrap_or_default() };
+            let day = row(12, "day"); for i in 0..3 { if i == 1 { day.append(&label(&s, "")) } else { let l = gtk::Separator::new(gtk::Orientation::Horizontal); l.set_hexpand(true); l.set_valign(gtk::Align::Center); day.append(&l) } } self.list.append(&day); self.day.replace(d); self.last.set(None) }
+        let first = self.last.replace(Some(m.mine)) != Some(m.mine) || m.answers.is_some(); let (n, c) = (self.name(m.mine), if m.mine { ME } else { FRIEND });
         let out = col(3, "msg"); if first { out.add_css_class("first") }
         if let Some(q) = m.answers.and_then(|i| self.find(i)) {
-            let r = row(7, "quote"); let hook = row(0, "hook"); hook.set_size_request(24, 9); hook.set_valign(gtk::Align::End); r.append(&hook); let (qn, qc) = if q.mine { (t("You"), ME) } else { (t("Friend"), FRIEND) }; r.append(&Face::new(16, qn, qc)); r.append(&label(qn, "who"));
-            let l = label(&q.text, ""); l.set_ellipsize(gtk::pango::EllipsizeMode::End); r.append(&l); r.set_cursor_from_name(Some("pointer")); let g = gtk::GestureClick::new(); let (w, id) = (self.me.clone(), q.id); g.connect_released(move |_, _, _, _| if let Some(c) = w.upgrade() { c.show(id) }); r.add_controller(g); out.append(&r);
+            let r = row(7, "quote"); let hook = row(0, "hook"); hook.set_size_request(24, 9); hook.set_valign(gtk::Align::End); r.append(&hook); let (qn, qc) = (self.name(q.mine), if q.mine { ME } else { FRIEND }); r.append(&Face::new(16, &qn, qc)); r.append(&label(&qn, "who"));
+            let l = label(&says(&q), ""); l.set_ellipsize(gtk::pango::EllipsizeMode::End); r.append(&l); r.set_cursor_from_name(Some("pointer")); let g = gtk::GestureClick::new(); let (w, id) = (self.me.clone(), q.id); g.connect_released(move |_, _, _, _| if let Some(c) = w.upgrade() { c.show(id) }); r.add_controller(g); out.append(&r);
         }
         let r = row(13, ""); let v = col(1, ""); v.set_hexpand(true); let mut when = None;
         if first {
-            let f = Face::new(40, n, c); f.set_valign(gtk::Align::Start); r.append(&f); let h = row(9, ""); let who = label(n, "who"); h.append(&who); let w = label(&m.at, "when"); w.set_valign(gtk::Align::Baseline); h.append(&w); v.append(&h);
-        } else { let g = label(&m.at, "when side"); g.set_width_request(40); g.set_xalign(0.5); g.set_valign(gtk::Align::Center); r.append(&g); when = Some(g) }
-        let b = label("", "body"); b.set_markup(&markup(&m.text)); b.set_wrap(true); b.set_wrap_mode(gtk::pango::WrapMode::WordChar); b.set_selectable(true); b.set_focusable(false); if only_emoji(&m.text) { b.add_css_class("huge") } v.append(&b);
+            let f = Face::new(40, &n, c); f.set_valign(gtk::Align::Start); r.append(&f); let h = row(9, ""); let who = label(&n, "who"); h.append(&who); let w = label(&at, "when"); w.set_valign(gtk::Align::Baseline); h.append(&w); v.append(&h);
+        } else { let g = label(&at, "when side"); g.set_width_request(40); g.set_xalign(0.5); g.set_valign(gtk::Align::Center); r.append(&g); when = Some(g) }
+        let b = label("", "body"); b.set_markup(&markup(&m.text)); b.set_wrap(true); b.set_wrap_mode(gtk::pango::WrapMode::WordChar); b.set_selectable(true); b.set_focusable(false); if only_emoji(&m.text) { b.add_css_class("huge") } b.set_visible(m.file.is_none()); v.append(&b); if let Some(f) = &m.file { v.append(&self.shows(f)) }
         let likes = row(5, "likes"); v.append(&likes); r.append(&v); out.append(&r);
-        let card = gtk::Overlay::new(); card.set_child(Some(&out)); let all = Motion::new(&card); self.list.append(&all);
+        let card = gtk::Overlay::new(); card.set_child(Some(&out)); if m.mine && m.nr > self.delivered.get() { card.add_css_class("wait") } let all = Motion::new(&card); self.list.append(&all);
         let e = gtk::EventControllerMotion::new(); let (w, id) = (self.me.clone(), m.id); e.connect_enter(move |_, _, _| if let Some(c) = w.upgrade() { c.point(Some(id)) }); let w = self.me.clone(); e.connect_leave(move |_| if let Some(c) = w.upgrade() && c.pointed.get() == id && !c.held.get() { c.point(None) }); card.add_controller(e);
         if m.edited { b.set_tooltip_text(Some(t("Edited"))) }
-        self.shown.borrow_mut().push(Shown { id: m.id, all: all.clone(), body: b, likes, card, when }); self.draw_likes(m, None);
+        self.shown.borrow_mut().push(Shown { id: m.id, mine: m.mine, nr: m.nr, all: all.clone(), body: b, likes, card, when }); self.draw_likes(m, None);
         if alive {
             let near = self.stick.get() || m.mine; all.set_pose(Pose { open: 0.0, y: 18.0, alpha: 0.0, scale: 0.97, x: 0.0 }); all.spring(Pose::REST, 0.82, 330.0); if near { self.stick.set(true); self.down(420) }
         }
     }
-    pub fn point(&self, id: Option<u64>) {
+    pub fn point(&self, id: Option<Id>) {
         if self.held.get() && id.is_some() { return }
         if let Some(p) = self.tools.parent().and_downcast::<gtk::Overlay>() { p.remove_overlay(&self.tools) }
         for s in self.shown.borrow().iter() { if let Some(w) = &s.when { if Some(s.id) == id { w.add_css_class("seen") } else { w.remove_css_class("seen") } } }
-        let Some(id) = id else { return self.pointed.set(0) }; self.pointed.set(id); let mine = self.find(id).is_some_and(|m| m.mine);
-        let mut c = self.tools.first_child(); while let Some(x) = c { if matches!(x.widget_name().as_str(), "Edit" | "Delete") { x.set_visible(mine) } c = x.next_sibling() }
+        let Some(id) = id else { return self.pointed.set(0) }; self.pointed.set(id); let (mine, words) = self.find(id).map_or((false, false), |m| (m.mine, m.file.is_none()));
+        let mut c = self.tools.first_child(); while let Some(x) = c { match x.widget_name().as_str() { "Edit" => x.set_visible(mine && words), "Delete" => x.set_visible(mine), "Copy" => x.set_visible(words), _ => {} } c = x.next_sibling() }
         if let Some(s) = self.shown.borrow().iter().find(|s| s.id == id) { s.card.add_overlay(&self.tools); s.card.set_measure_overlay(&self.tools, false) }
     }
     fn draw_likes(&self, m: &Msg, fresh: Option<&str>) {
         let all = self.shown.borrow(); let Some(s) = all.iter().find(|s| s.id == m.id) else { return }; while let Some(x) = s.likes.first_child() { s.likes.remove(&x) } s.likes.set_visible(!m.likes.is_empty());
         for (e, mine, theirs) in &m.likes {
-            let b = gtk::Button::with_label(&format!("{e}  {}", *mine as u8 + *theirs as u8)); b.add_css_class("like"); if *mine { b.add_css_class("mine") } let (w, id, em) = (self.me.clone(), m.id, e.clone()); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(id, &em, true) });
+            let b = gtk::Button::with_label(&format!("{e}  {}", *mine as u8 + *theirs as u8)); b.add_css_class("like"); if *mine { b.add_css_class("mine") } let (w, id, em) = (self.me.clone(), m.id, e.clone()); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(id, &em) });
             let x = Motion::new(&b); s.likes.append(&x); if fresh == Some(e.as_str()) { x.set_pose(Pose { scale: 0.3, alpha: 0.0, ..Pose::REST }); x.spring(Pose::REST, 0.45, 420.0) }
         }
     }
-    pub fn like(&self, id: u64, e: &str, by_me: bool) {
-        let m = { let mut all = self.talk.borrow_mut(); let Some(m) = all.iter_mut().flatten().find(|m| m.id == id) else { return };
-            match m.likes.iter_mut().find(|l| l.0 == e) { Some(l) => if by_me { l.1 = !l.1 } else { l.2 = !l.2 }, None => m.likes.push((e.into(), by_me, !by_me)) } m.likes.retain(|l| l.1 || l.2); m.clone() };
-        self.draw_likes(&m, Some(e)); if self.stick.get() { self.down(260) }
-    }
+    pub fn like(&self, id: Id, e: &str) { let _ = self.tell.send(Do::Like(id, e.into())); }
     fn do_it(&self, d: Doing, s: &str) { self.doing.set(d); self.bar_text.set_markup(s); self.bar.spring(Pose::REST, 0.8, 380.0); self.text.grab_focus(); }
     fn stop(&self, clear: bool) { if clear && matches!(self.doing.get(), Doing::Editing(_)) { self.text.buffer().set_text("") } self.doing.set(Doing::Nothing); self.bar.spring(Pose { open: 0.0, y: 14.0, alpha: 0.0, ..Pose::REST }, 1.0, 420.0) }
-    pub fn answer(self: &Rc<Self>, id: u64) { if let Some(m) = self.find(id) { self.do_it(Doing::Answering(id), &format!("{} <b>{}</b>  {}", t("Answering"), if m.mine { t("yourself") } else { t("Friend") }, glib::markup_escape_text(&m.text.replace('\n', " ")))) } }
-    fn edit(self: &Rc<Self>, id: u64) { if let Some(m) = self.find(id).filter(|m| m.mine) { self.do_it(Doing::Editing(id), &format!("<b>{}</b>  {}", t("Editing"), t("Esc to cancel"))); self.text.buffer().set_text(&m.text) } }
-    fn copy(self: &Rc<Self>, id: u64) { if let Some(m) = self.find(id) { self.all.clipboard().set_text(&m.text) } }
-    fn delete(self: &Rc<Self>, id: u64) {
-        self.point(None); for r in self.talk.borrow_mut().iter_mut() { r.retain(|m| m.id != id) }
+    pub fn answer(self: &Rc<Self>, id: Id) { if let Some(m) = self.find(id) { self.do_it(Doing::Answering(id), &format!("{} <b>{}</b>  {}", t("Answering"), glib::markup_escape_text(&if m.mine { t("yourself").to_string() } else { self.name(false) }), glib::markup_escape_text(&says(&m).replace('\n', " ")))) } }
+    fn edit(self: &Rc<Self>, id: Id) { if let Some(m) = self.find(id).filter(|m| m.mine && m.file.is_none()) { self.do_it(Doing::Editing(id), &format!("<b>{}</b>  {}", t("Editing"), t("Esc to cancel"))); self.text.buffer().set_text(&m.text) } }
+    fn copy(self: &Rc<Self>, id: Id) { if let Some(m) = self.find(id) { self.all.clipboard().set_text(&m.text) } }
+    fn delete(self: &Rc<Self>, id: Id) { let _ = self.tell.send(Do::Delete(id)); }
+    fn vanish(&self, id: Id) {
+        if self.pointed.get() == id { self.point(None) }
         let i = self.shown.borrow().iter().position(|s| s.id == id); let Some(i) = i else { return }; let s = self.shown.borrow_mut().remove(i); let (l, a) = (self.list.clone(), s.all.clone());
-        s.all.ease(Pose { open: 0.0, x: 26.0, alpha: 0.0, scale: 0.96, y: 0.0 }, 240, move || if a.parent().is_some() { l.remove(&a) }); if self.at.get() < 3 { self.last.set(None) }
+        s.all.ease(Pose { open: 0.0, x: 26.0, alpha: 0.0, scale: 0.96, y: 0.0 }, 240, move || if a.parent().is_some() { l.remove(&a) }); self.last.set(None)
     }
     /// Glides to an older message and lets it glow for a moment.
-    fn show(&self, id: u64) {
+    fn show(&self, id: Id) {
         let all = self.shown.borrow(); let Some(s) = all.iter().find(|s| s.id == id) else { return }; let a = self.scroll.vadjustment();
         if let Some(p) = s.all.compute_point(&self.list, &gtk::graphene::Point::new(0.0, 0.0)) { self.stick.set(false); let to = (p.y() as f64 - a.page_size() / 2.5).max(0.0); self.glide(420, move |_| to) }
         let c = s.card.clone(); c.add_css_class("glow"); glib::timeout_add_local_once(Duration::from_millis(1300), move || c.remove_css_class("glow"));
@@ -165,27 +188,31 @@ impl Chat {
     }
     fn down(&self, ms: u32) { self.glide(ms, |a| a.upper() - a.page_size()) }
 
-    fn new_msg(&self, mine: bool, text: String, answers: Option<u64>) -> Msg { let id = self.next.get(); self.next.set(id + 1); Msg { id, mine, text, at: clock(), answers, likes: vec![], edited: false } }
     pub fn say(self: &Rc<Self>) {
-        let b = self.text.buffer(); let s = b.text(&b.start_iter(), &b.end_iter(), false).trim().to_string(); if s.is_empty() { return } let d = self.doing.get(); b.set_text(""); self.stop(false); let c = self.at.get();
-        if let Doing::Editing(id) = d {
-            if let Some(m) = self.talk.borrow_mut().iter_mut().flatten().find(|m| m.id == id) { m.edited = m.edited || m.text != s; m.text = s.clone() }
-            if let Some(x) = self.shown.borrow().iter().find(|x| x.id == id) { x.body.set_markup(&markup(&s)); x.body.set_tooltip_text(Some(t("Edited"))); let c = x.card.clone(); c.add_css_class("glow"); glib::timeout_add_local_once(Duration::from_millis(700), move || c.remove_css_class("glow")); } return
-        }
-        let m = self.new_msg(true, s, if let Doing::Answering(i) = d { Some(i) } else { None }); self.talk.borrow_mut()[c].push(m.clone()); self.add(&m, true); let id = m.id;
-        let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_millis(900), move || if let Some(x) = w.upgrade() { x.types(true); if id % 2 == 0 { x.like(id, "😂", false) } });
-        let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_millis(2900), move || if let Some(x) = w.upgrade() {
-            x.types(false); let m = x.new_msg(false, ANSWERS[id as usize % ANSWERS.len()].into(), None); x.talk.borrow_mut()[c].push(m.clone()); if x.at.get() == c { x.add(&m, true) } else { (x.on_news.borrow())(c) }
-        });
+        let b = self.text.buffer(); let s = b.text(&b.start_iter(), &b.end_iter(), false).trim().to_string(); if s.is_empty() { return } let d = self.doing.get(); b.set_text(""); self.stop(false); self.stick.set(true);
+        let _ = self.tell.send(match d { Doing::Editing(id) => Do::Edit(id, s), Doing::Answering(id) => Do::Say { room: self.at.get() as u8, text: s, answers: Some(id) }, Doing::Nothing => Do::Say { room: self.at.get() as u8, text: s, answers: None } });
     }
-    fn types(&self, on: bool) { self.writing.spring(if on { Pose::REST } else { Pose { open: 0.0, y: 8.0, alpha: 0.0, ..Pose::REST } }, 0.9, 300.0); if self.stick.get() { self.down(300) } }
+    #[cfg(feature = "film")] pub fn film_send(self: &Rc<Self>, p: &str) { self.send_file(gtk::gio::File::for_path(p)) }
+    #[cfg(feature = "film")] pub fn film_like(&self, e: &str) { let id = self.talk.borrow().last().unwrap().id; self.like(id, e) }
+    #[cfg(feature = "film")] pub fn film_edit(self: &Rc<Self>, t: &str) { let id = self.talk.borrow().iter().rev().find(|m| m.mine).unwrap().id; self.edit(id); self.text.buffer().set_text(t); self.say() }
+    #[cfg(feature = "film")] pub fn film_text(&self) -> String { self.talk.borrow().iter().map(|m| format!("{}{}{}{}", if m.mine { "+" } else { "-" }, m.text, m.file.as_ref().map_or(String::new(), |f| format!("[{}]", f.name)), m.likes.iter().map(|l| l.0.as_str()).collect::<String>())).collect::<Vec<_>>().join("|") }
+    /// A picture in the chat, or a file to save. The bytes come from the friend, never from the internet.
+    fn shows(&self, f: &alcove_core::talk::File) -> gtk::Widget {
+        let (name, h) = (f.name.clone(), f.hash); let size = glib::format_size(f.size).to_string();
+        let save = move |b: &gtk::Widget, x: Arc<Vec<u8>>| { let d = gtk::FileDialog::builder().initial_name(name.rsplit(['/', '\\']).next().unwrap_or("file")).build(); d.save(b.root().and_downcast_ref::<gtk::Window>(), gtk::gio::Cancellable::NONE, move |to| if let Ok(to) = to { let _ = to.replace_contents(&x, None, false, gtk::gio::FileCreateFlags::PRIVATE, gtk::gio::Cancellable::NONE); }) };
+        if f.picture {
+            let p = gtk::Picture::new(); p.set_can_shrink(true); p.set_content_fit(gtk::ContentFit::Contain); let b = gtk::Button::new(); b.add_css_class("picture"); b.set_child(Some(&p)); b.set_halign(gtk::Align::Start); b.set_size_request(220, 124); b.set_tooltip_text(Some(&format!("{} · {size}", f.name))); let m = Motion::new(&b); m.set_halign(gtk::Align::Start); m.set_pose(Pose { alpha: 0.35, scale: 0.97, ..Pose::REST });
+            let (m2, b2, p2) = (m.clone(), b.clone(), p.clone()); self.want(h, move |x| if let Some(t) = texture(x) { let k = (420.0 / t.width() as f64).min(320.0 / t.height() as f64).min(1.0); b2.set_size_request((t.width() as f64 * k) as i32, (t.height() as f64 * k) as i32); p2.set_paintable(Some(&t)); m2.spring(Pose::REST, 0.8, 260.0) });
+            let w = self.me.clone(); b.connect_clicked(move |b| if let Some(c) = w.upgrade() { let (b, save) = (b.clone().upcast::<gtk::Widget>(), save.clone()); c.want(h, move |x| save(&b, x.clone())) }); return m.upcast();
+        }
+        let r = row(12, "filecard"); r.set_halign(gtk::Align::Start); r.append(&gtk::Image::builder().icon_name("text-x-generic-symbolic").pixel_size(26).build()); let v = col(1, ""); let n = label(&f.name, "who"); n.set_ellipsize(gtk::pango::EllipsizeMode::Middle); n.set_max_width_chars(34); v.append(&n); v.append(&label(&size, "quiet")); r.append(&v); let b = icon("document-save-symbolic", t("Save")); r.append(&b);
+        let w = self.me.clone(); b.connect_clicked(move |b| if let Some(c) = w.upgrade() { b.set_sensitive(false); let (b, save) = (b.clone(), save.clone()); c.want(h, move |x| { b.set_sensitive(true); save(b.upcast_ref(), x.clone()) }) }); r.upcast()
+    }
+    pub fn types(&self, on: bool) { self.writing.spring(if on { Pose::REST } else { Pose { open: 0.0, y: 8.0, alpha: 0.0, ..Pose::REST } }, 0.9, 300.0); if self.stick.get() { self.down(300) } }
 }
 
-const ANSWERS: &[&str] = &["haha yes", "Sounds good, give me two minutes", "Look at this https://example.com/article", "One more round?", "The sound is really clear now"];
-fn story() -> Vec<Vec<Msg>> {
-    let n = Cell::new(0); let m = |mine, at: &str, text: &str, answers, likes: &[(&str, bool, bool)]| { n.set(n.get() + 1); Msg { id: n.get(), mine, text: text.into(), at: at.into(), answers, likes: likes.iter().map(|l| (l.0.into(), l.1, l.2)).collect(), edited: false } };
-    vec![vec![m(false, "20:51", "hey, you there?", None, &[]), m(true, "20:52", "yep, just got home", None, &[]), m(true, "20:52", "voice in five?", None, &[("👍", false, true)]), m(false, "20:53", "sure! I'll put the stream on", None, &[]), m(false, "20:58", "https://example.com/article", None, &[]),
-              m(false, "20:58", "just a link, no big card in the middle of the chat", None, &[("🎉", true, true), ("❤️", true, false)]), m(true, "20:59", "finally 😄", Some(6), &[])],
-         vec![m(false, "19:20", "Red Dead tonight or something short?", None, &[]), m(true, "19:24", "something short, I'm up early", Some(8), &[]), m(false, "21:02", "ok, then I pick", None, &[("😂", true, false)])],
-         vec![m(true, "18:03", "The new wallpaper follows the sun", None, &[]), m(false, "18:05", "that looks so calm", None, &[]), m(false, "18:05", "😍", None, &[])]]
-}
+/// What a message says in one line, for answers and quotes.
+fn says(m: &Msg) -> String { m.file.as_ref().map_or_else(|| m.text.clone(), |f| format!("📎 {}", f.name)) }
+/// Only these four are shown as pictures, and only when the bytes say so themselves.
+fn kind(b: &[u8]) -> Option<&'static str> { if b.starts_with(b"\x89PNG") { Some("png") } else if b.starts_with(&[0xff, 0xd8, 0xff]) { Some("jpeg") } else if b.starts_with(b"GIF8") { Some("gif") } else if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" { Some("webp") } else { None } }
+fn texture(b: &Arc<Vec<u8>>) -> Option<gdk::Texture> { kind(b)?; gdk::Texture::from_bytes(&glib::Bytes::from(b.as_slice())).ok().filter(|t| t.width() <= 16384 && t.height() <= 16384) }

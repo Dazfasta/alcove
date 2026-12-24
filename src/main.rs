@@ -8,20 +8,20 @@ mod window;
 mod film;
 use adw::prelude::*;
 
+/// ALCOVE_HOME: a folder of its own, so that two can run beside each other for tests. ALCOVE_BOOT: a pretend network.
 fn main() -> gtk::glib::ExitCode {
-    let app = adw::Application::builder().application_id("io.github.dazfasta.Alcove").build();
+    let own = std::env::var_os("ALCOVE_HOME").map(std::path::PathBuf::from); let flags = if own.is_some() { gtk::gio::ApplicationFlags::NON_UNIQUE } else { gtk::gio::ApplicationFlags::empty() };
+    let app = adw::Application::builder().application_id("io.github.dazfasta.Alcove").flags(flags).build();
     app.connect_startup(|_| {
-        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-        let css = gtk::CssProvider::new();
-        css.load_from_string(include_str!("style.css"));
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark); let css = gtk::CssProvider::new(); css.load_from_string(include_str!("style.css"));
         gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().expect("a screen"), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     });
-    app.connect_activate(|app| {
+    app.connect_activate(move |app| {
         if let Some(w) = app.active_window() { return w.present() }
-        let w = window::Alcove::new(app);
-        #[cfg(feature = "film")]
-        film::run(&w);
-        w.win.present();
+        let keyring = own.is_none(); let home = own.clone().unwrap_or_else(|| gtk::glib::user_data_dir().join("alcove"));
+        let w = window::Alcove::new(app, home, keyring, || alcove_core::link::Setup { port: std::env::var("ALCOVE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0), bootstrap: std::env::var("ALCOVE_BOOT").ok().map(|b| vec![b]), ..Default::default() });
+        #[cfg(feature = "film")] film::run(&w);
+        w.win.present(); unsafe { w.win.set_data("alcove", w.clone()) }
     });
     app.run()
 }

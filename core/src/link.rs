@@ -48,9 +48,10 @@ fn configs_with(me: &Me, friends: Arc<RwLock<Vec<Public>>>, kx_groups: Vec<&'sta
 }
 fn whose(c: &Connection) -> Option<Public> { c.peer_identity()?.downcast::<Vec<CertificateDer>>().ok()?.first()?.strip_prefix(&HEAD)?.try_into().ok() }
 
-/// A friend, or somebody who is about to become one (`who` is not known yet the first time).
+/// A friend, or somebody who is about to become one (`who` is not known yet the first time). There can be two secrets for a
+/// while: the new one, and the one before it in case the friend's computer went off before it got the new one.
 #[derive(Clone, Debug)]
-pub struct Friend { pub secret: Secret, pub side: Side, pub who: Option<Public> }
+pub struct Friend { pub secrets: Vec<Secret>, pub side: Side, pub who: Option<Public> }
 /// What is going on, for the little dot in the window.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step { Starting, Looking { seen_from_outside: bool, steady: bool }, Knocking, Connected }
@@ -84,9 +85,9 @@ impl Link {
         let search = async {
             loop {
                 let (now, steady) = self.addresses().await;
-                if !now.is_empty() && (now != mine || left.is_none_or(|t| t.elapsed() > Duration::from_secs(600))) { let n = Note { who: self.me.public(), at: place::now(), addrs: now.clone() }; if place::leave(&self.dht, &f.secret, f.side, &n).await.is_ok() { left = Some(Instant::now()); mine = now } }
+                if !now.is_empty() && (now != mine || left.is_none_or(|t| t.elapsed() > Duration::from_secs(600))) { let n = Note { who: self.me.public(), at: place::now(), addrs: now.clone() }; let mut ok = false; for s in &f.secrets { ok |= place::leave(&self.dht, s, f.side, &n).await.is_ok() } if ok { left = Some(Instant::now()); mine = now } }
                 if theirs.is_none() { tell(Step::Looking { seen_from_outside: steady.is_some(), steady: steady.unwrap_or(false) }) }
-                if let Some(n) = place::look(&self.dht, &f.secret, f.side.other()).await && n.who != self.me.public() && f.who.is_none_or(|w| w == n.who) { if theirs.as_ref() != Some(&n) { self.allow(n.who); theirs = Some(n) } }
+                for s in &f.secrets { if let Some(n) = place::look(&self.dht, s, f.side.other()).await && n.who != self.me.public() && f.who.is_none_or(|w| w == n.who) { if theirs.as_ref() != Some(&n) { if theirs.as_ref().is_none_or(|t| t.at < n.at) { self.allow(n.who); theirs = Some(n) } } } }
                 if let Some(n) = &theirs { tell(Step::Knocking); for a in n.addrs.iter().copied() { if mine.contains(&a) { continue } let (end, wire, found) = (self.end.clone(), self.wire.clone(), found.clone());
                     knocks.spawn(async move { for _ in 0..8 { wire.poke(a, &[0]); sleep(Duration::from_millis(120)).await } if let Ok(k) = end.connect(a, "alcove") && let Ok(Ok(c)) = timeout(Duration::from_secs(7), k).await { let _ = found.send(c).await; } }); } }
                 while knocks.try_join_next().is_some() {}
@@ -117,7 +118,7 @@ async fn shake(c: Connection, w: Public, pick: bool) -> Option<(Connection, Publ
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*; use crate::keys::Code;
-    pub fn pair() -> (Friend, Friend) { let s = Code::new().secret(); (Friend { secret: s, side: Side::A, who: None }, Friend { secret: s, side: Side::B, who: None }) }
+    pub fn pair() -> (Friend, Friend) { let s = Code::new().secret(); (Friend { secrets: vec![s], side: Side::A, who: None }, Friend { secrets: vec![s], side: Side::B, who: None }) }
     fn set(net: &mainline::Testnet) -> Setup { Setup { port: 0, bootstrap: Some(net.bootstrap.clone()), ask_router: false } }
     #[tokio::test(flavor = "multi_thread")] async fn two_find_each_other_and_talk() {
         let net = mainline::Testnet::new(20).unwrap(); let (a, b) = (Link::new(Me::new(), set(&net)).unwrap(), Link::new(Me::new(), set(&net)).unwrap()); let (fa, fb) = pair();
