@@ -59,6 +59,7 @@ pub struct Friend { pub secrets: Vec<Secret>, pub side: Side, pub who: Option<Pu
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step { Starting, Looking { seen_from_outside: bool, steady: bool }, Knocking, Connected }
 
+pub const OFFLINE: &str = "no internet yet";
 pub struct Link { pub end: Endpoint, wire: Arc<Wire>, dht: AsyncDht, map: Option<portmapper::Client>, me: Me, friends: Arc<RwLock<Vec<Public>>> }
 pub struct Setup { pub port: u16, pub bootstrap: Option<Vec<String>>, pub ask_router: bool }
 impl Default for Setup { fn default() -> Self { Setup { port: 0, bootstrap: None, ask_router: true } } }
@@ -72,6 +73,8 @@ impl Link {
         Ok(Link { end, wire, dht, map, me, friends })
     }
     pub fn me(&self) -> &Me { &self.me }
+    /// The first addresses are looked up only once, when a link is made. Without internet at that moment it stays blind for ever, so it has to be made again.
+    pub async fn online(&self) -> Result<()> { if self.dht.bootstrapped().await { Ok(()) } else { Err(OFFLINE.into()) } }
     async fn addresses(&self) -> (Vec<SocketAddr>, Option<bool>) {
         let out = self.wire.outside(&self.dht).await; let mut v = vec![]; if let Some(m) = &self.map && let Some(a) = *m.watch_external_address().borrow() { v.push(SocketAddr::V4(a)) } if let Some((a, _)) = out { v.push(a) } v.extend(self.wire.inside()); let mut seen = vec![]; for a in v { if !seen.contains(&a) { seen.push(a) } } (seen, out.map(|o| o.1))
     }

@@ -10,7 +10,7 @@ impl Buddy { pub fn friend(&self) -> Friend { let mut s = vec![self.secret]; s.e
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
 pub struct Self_ { pub seed: Secret, pub name: String, pub buddy: Option<Buddy>, pub color: u8 }
 
-pub struct Store { dir: PathBuf, key: XChaCha20Poly1305, pub in_keyring: bool }
+pub struct Store { dir: PathBuf, key: XChaCha20Poly1305, pub in_keyring: bool, #[cfg(test)] pub full: std::sync::atomic::AtomicBool }
 const LABEL: &str = "Alcove"; const WHAT: [(&str, &str); 1] = [("app", "io.github.dazfasta.Alcove")];
 
 fn write(p: &Path, b: &[u8]) -> Result<()> { let t = p.with_extension("new"); let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&t)?; f.write_all(b)?; f.sync_all()?; fs::rename(t, p)?; Ok(()) }
@@ -23,12 +23,12 @@ impl Store {
             let ring = async { if !keyring { return Err(Error::from("not wanted")) } let r = oo7::Keyring::new().await?; r.unlock().await?; if let Some(i) = r.search_items(&WHAT.as_slice()).await?.first() { let s: Secret = i.secret().await?.as_bytes().try_into()?; return Ok(s) } if used { return Err("gone".into()) } let k: Secret = random(); r.create_item(LABEL, &WHAT.as_slice(), &k[..], true).await?; Ok(k) };
             match tokio::time::timeout(std::time::Duration::from_secs(60), ring).await { Ok(Ok(k)) => (k, true), _ if used => return Err("the key to your history is not in the keyring".into()), _ => { let k: Secret = random(); write(&file, &k)?; (k, false) } }
         };
-        Ok(Store { dir, key: XChaCha20Poly1305::new(&key.into()), in_keyring })
+        Ok(Store { dir, key: XChaCha20Poly1305::new(&key.into()), in_keyring, #[cfg(test)] full: Default::default() })
     }
     fn seal(&self, what: &str, b: &[u8]) -> Vec<u8> { let n: [u8; 24] = random(); let mut v = n.to_vec(); v.extend(self.key.encrypt(&XNonce::from(n), Payload { msg: b, aad: what.as_bytes() }).expect("fits")); v }
     fn unseal(&self, what: &str, b: &[u8]) -> Result<Vec<u8>> { let (n, c) = b.split_at_checked(24).ok_or("too short")?; self.key.decrypt(&XNonce::from(<[u8; 24]>::try_from(n)?), Payload { msg: c, aad: what.as_bytes() }).map_err(|_| "cannot be opened with this key".into()) }
 
-    pub fn me(&self) -> Result<Self_> { match fs::read(self.dir.join("me")) { Ok(b) => Ok(postcard::from_bytes(&self.unseal("me", &b)?)?), Err(_) => { let m = Self_ { seed: *Me::new().seed(), ..Default::default() }; self.save(&m)?; Ok(m) } } }
+    pub fn me(&self) -> Result<Self_> { match fs::read(self.dir.join("me")) { Ok(b) => Ok(postcard::from_bytes(&self.unseal("me", &b)?)?), Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()), Err(_) => { let m = Self_ { seed: *Me::new().seed(), ..Default::default() }; self.save(&m)?; Ok(m) } } }
     pub fn save(&self, m: &Self_) -> Result<()> { write(&self.dir.join("me"), &self.seal("me", &postcard::to_allocvec(m)?)) }
 
     /// A code that is waiting for its friend, so that it still works after a restart. The bool: did we make it?
@@ -39,11 +39,14 @@ impl Store {
     fn line(&self, i: u64, mine: bool, o: &Op) -> Result<Vec<u8>> { let c = self.seal(&format!("talk {i}"), &postcard::to_allocvec(&(mine, o))?); let mut v = (c.len() as u32).to_le_bytes().to_vec(); v.extend(c); Ok(v) }
     /// Reads everything. A last line that was cut off when the power went is left out, and the rest is fine.
     pub fn talk(&self) -> Result<Talk> {
-        let mut t = Talk::default(); let b = fs::read(self.log()).unwrap_or_default(); let (mut r, mut i) = (&b[..], 0u64);
+        let mut t = Talk::default(); let b = match fs::read(self.log()) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()), b => b.unwrap_or_default() }; let (mut r, mut i) = (&b[..], 0u64);
         while let Some((n, rest)) = r.split_at_checked(4) { let Some((c, rest)) = rest.split_at_checked(u32::from_le_bytes(n.try_into()?) as usize) else { break }; let Ok(x) = self.unseal(&format!("talk {i}"), c) else { if i == 0 { return Err("the history cannot be opened with this key".into()) } break }; let (mine, op): (bool, Op) = postcard::from_bytes(&x)?; t.add(mine, op); r = rest; i += 1 }
         if !r.is_empty() { fs::copy(self.log(), self.dir.join("talk.damaged"))?; self.rewrite(&t)? } Ok(t)
     }
-    pub fn append(&self, i: u64, mine: bool, o: &Op) -> Result<()> { let l = self.line(i, mine, o)?; let mut f = fs::OpenOptions::new().append(true).create(true).mode(0o600).open(self.log())?; f.write_all(&l)?; f.sync_data()?; Ok(()) }
+    pub fn append(&self, i: u64, mine: bool, o: &Op) -> Result<()> { let l = self.line(i, mine, o)?; let mut f = fs::OpenOptions::new().append(true).create(true).mode(0o600).open(self.log())?; let was = f.metadata()?.len();
+        #[cfg(test)] let l = if self.full.load(std::sync::atomic::Ordering::Relaxed) { let _ = f.write_all(&l[..l.len() / 2]); vec![] } else { l };
+        // half a line would hide everything that is written after it
+        let r = if l.is_empty() { Err(std::io::ErrorKind::StorageFull.into()) } else { f.write_all(&l).and_then(|_| f.sync_data()) }; if r.is_err() { let _ = f.set_len(was); } Ok(r?) }
     /// After something was taken back: a new file without it.
     pub fn rewrite(&self, t: &Talk) -> Result<()> { let mut v = vec![]; for (i, (m, o)) in t.mine.iter().map(|o| (true, o)).chain(t.theirs.iter().map(|o| (false, o))).enumerate() { v.extend(self.line(i as u64, m, o)?) } write(&self.log(), &v) }
 
@@ -70,5 +73,14 @@ pub(crate) mod tests {
         let mut t = s.talk().unwrap(); let id = t.msgs[3].id; t.add(true, Op::Delete { id }); s.rewrite(&t).unwrap(); assert_eq!(s.talk().unwrap().msgs.len(), 48); s.tidy(&t); assert!(!s.has(&h));
         // another key opens nothing, and destroys nothing
         fs::write(d.join("key"), [9; 32]).unwrap(); let w = Store::open(d.clone(), false).await.unwrap(); assert!(w.me().is_err() && w.talk().is_err()); fs::remove_file(d.join("key")).unwrap(); assert!(Store::open(d.clone(), false).await.is_err()); fs::remove_dir_all(d).unwrap();
+    }
+    #[tokio::test] async fn a_full_disk_does_not_hurt_what_comes_after() {
+        // half a line got onto the disk before it was full
+        let d = dir(); let s = Store::open(d.clone(), false).await.unwrap(); let mut t = Talk::default(); let say = |s: &Store, t: &mut Talk, x: &str| { let o = t.say(0, x.into(), None, None); let i = t.mine.len() as u64; let r = s.append(i, true, &o); t.add(true, o); r };
+        say(&s, &mut t, "one").unwrap(); let good = fs::read(d.join("talk")).unwrap().len(); s.full.store(true, std::sync::atomic::Ordering::Relaxed); assert!(say(&s, &mut t, "two").is_err()); assert_eq!(fs::read(d.join("talk")).unwrap().len(), good, "a half line was left behind"); s.full.store(false, std::sync::atomic::Ordering::Relaxed); fs::remove_dir_all(d).unwrap();
+    }
+    /// A keyring or a disk that cannot be read for a moment must never cost somebody who they are.
+    #[tokio::test] async fn who_you_are_is_never_replaced() {
+        let d = dir(); let s = Store::open(d.clone(), false).await.unwrap(); let m = s.me().unwrap(); fs::set_permissions(d.join("me"), fs::Permissions::from_mode(0)).unwrap(); assert!(s.me().is_err()); fs::set_permissions(d.join("me"), fs::Permissions::from_mode(0o600)).unwrap(); assert_eq!(s.me().unwrap().seed, m.seed); fs::remove_dir_all(d).unwrap();
     }
 }

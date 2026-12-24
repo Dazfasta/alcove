@@ -14,7 +14,7 @@ struct Line { pipe: gst::Pipeline, _watch: gst::bus::BusWatchGuard }
 impl Drop for Line { fn drop(&mut self) { let _ = self.pipe.set_state(gst::State::Null); } }
 type Heard = Rc<dyn Fn(Event)>;
 #[derive(Debug, Clone)]
-pub enum Event { Mine(f64), Theirs(f64), Music(f64), Show(f64), Ended, Wrong(String) }
+pub enum Event { Mine(f64), Theirs(f64), Music(f64), Show(f64), Ended, Unplayable, Wrong(String) }
 pub struct Sound { air: Air, call: RefCell<Option<Line>>, song: RefCell<Option<Line>>, muted: Arc<AtomicBool>, sew: [Arc<Mutex<Sew>>; 2], show: RefCell<Option<Shared>>, show_volume: Cell<f64>, tell: Heard, pub mic: RefCell<String>, pub out: RefCell<String>, trial: RefCell<Option<Line>>, deaf: Cell<bool>, voice_volume: Cell<f64>, music_volume: Cell<f64>, pub clean: Cell<bool>, folder: PathBuf }
 #[derive(Clone, Debug, PartialEq)]
 pub struct App { pub name: String, pub what: String, serial: String }
@@ -31,10 +31,10 @@ fn loud(db: f64) -> f64 { ((db + 52.0) / 36.0).clamp(0.0, 1.0) }
 impl Sound {
     pub fn new(air: Air, folder: PathBuf, tell: impl Fn(Event) + 'static) -> Rc<Self> { let _ = std::fs::create_dir_all(&folder); Rc::new(Sound { air, call: RefCell::default(), song: RefCell::default(), muted: Default::default(), sew: std::array::from_fn(|_| Arc::new(Mutex::new(Sew { seq: 0, first: None, base: 0, last: Instant::now() }))), show: RefCell::default(), show_volume: Cell::new(1.0), tell: Rc::new(tell), mic: RefCell::default(), out: RefCell::default(), trial: RefCell::default(), deaf: Cell::new(false), voice_volume: Cell::new(1.0), music_volume: Cell::new(0.7), clean: Cell::new(true), folder }) }
     fn line(&self, s: &str, music: bool) -> Result<Line, String> {
-        gst::init().map_err(|e| e.to_string())?; let pipe = gst::parse::launch(s).map_err(|e| e.to_string())?.downcast::<gst::Pipeline>().map_err(|_| "no pipeline")?; let tell = self.tell.clone();
+        gst::init().map_err(|e| e.to_string())?; let pipe = gst::parse::launch(s).map_err(|e| e.to_string())?.downcast::<gst::Pipeline>().map_err(|_| "no pipeline")?; let tell = self.tell.clone(); let file = music && s.starts_with("filesrc");
         let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { match m.view() {
             gst::MessageView::Element(e) => if let Some(s) = e.structure().filter(|s| s.name() == "level") && let Ok(a) = s.get::<glib::ValueArray>("rms") { let db = a.iter().filter_map(|v| v.get::<f64>().ok()).fold(-200.0, f64::max); match e.src().map(|s| s.name().to_string()).as_deref() { Some("mylevel") => tell(Event::Mine(loud(db))), Some("theirlevel") => tell(Event::Theirs(loud(db))), Some("musiclevel") => tell(Event::Music(loud(db))), Some("showlevel") => tell(Event::Show(loud(db))), _ => {} } },
-            gst::MessageView::Eos(_) if music => tell(Event::Ended), gst::MessageView::Error(e) => tell(if music { Event::Ended } else { Event::Wrong(e.error().to_string()) }), _ => {} } glib::ControlFlow::Continue }).map_err(|e| e.to_string())?;
+            gst::MessageView::Eos(_) if music => tell(Event::Ended), gst::MessageView::Error(e) => tell(if file { Event::Unplayable } else if music { Event::Ended } else { Event::Wrong(e.error().to_string()) }), _ => {} } glib::ControlFlow::Continue }).map_err(|e| e.to_string())?;
         Ok(Line { pipe, _watch: watch })
     }
     fn outlet(&self, l: &Line, kind: u8) { let (air, muted, sew) = (self.air.clone(), self.muted.clone(), self.sew[(kind == SHOW) as usize].clone()); if let Some(o) = l.pipe.by_name("out").and_downcast::<gst_app::AppSink>() { o.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |s| { let x = s.pull_sample().map_err(|_| gst::FlowError::Eos)?; if kind == VOICE && muted.load(Ordering::Relaxed) { return Ok(gst::FlowSuccess::Ok) } if let Some(m) = x.buffer().and_then(|b| b.map_readable().ok()) { let mut p = Vec::with_capacity(m.len() + 1); p.push(kind); p.extend_from_slice(&m); if kind != VOICE { sew.lock().unwrap().on(&mut p[1..]) } air.send(p) } Ok(gst::FlowSuccess::Ok) }).build()) } }
@@ -102,6 +102,7 @@ impl Sound {
         self.show.replace(Some(Shared { _line: l, child })); Ok(())
     }
     pub fn unshare(&self) { self.show.take(); }
+    #[cfg(feature = "film")] pub fn live(&self) -> bool { self.call.borrow().is_some() }
     #[cfg(feature = "film")] pub fn sharing(&self) -> usize { self.show.borrow().as_ref().map_or(0, |s| s._line.pipe.iterate_elements().into_iter().flatten().filter(|e| e.name().starts_with("app-")).count()) }
 
     /// The soundboard: a few of our own, and whatever you put in the folder.

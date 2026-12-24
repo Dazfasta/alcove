@@ -11,7 +11,7 @@ struct Shown { id: Id, mine: bool, nr: u64, all: Motion, body: gtk::Label, likes
 enum Doing { Nothing, Answering(Id), Editing(Id) }
 
 pub struct Chat {
-    pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, friend: RefCell<String>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, writes: gtk::Label, day: RefCell<String>,
+    pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, friend: RefCell<String>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, typing: Cell<u32>, writes: gtk::Label, day: RefCell<String>,
     list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: Motion, writing: Motion, jump: Motion, stick: Cell<bool>,
     much: Cell<usize>, bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
     talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<bool>>, me: Weak<Chat>,
@@ -56,7 +56,7 @@ impl Chat {
 
         // one little toolbar, moved to the message under the pointer
         let tools = row(1, "tools"); tools.set_halign(gtk::Align::End); tools.set_valign(gtk::Align::Start); tools.set_margin_end(24);
-        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), friend: RefCell::default(), delivered: Cell::new(0), files: RefCell::default(), waiting: RefCell::default(), typed: Cell::new(None), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
+        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), friend: RefCell::default(), delivered: Cell::new(0), files: RefCell::default(), waiting: RefCell::default(), typed: Cell::new(None), typing: Cell::new(0), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
             talk: RefCell::default(), shown: RefCell::default(), at: Cell::new(0), last: Cell::new(None), me: me.clone() });
         for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("quick"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
         let more = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("React")).build(); let mc = gtk::EmojiChooser::new(); more.set_popover(Some(&mc)); c.tools.append(&more);
@@ -88,7 +88,7 @@ impl Chat {
         let d = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY); let w = c.me.clone(); d.connect_drop(move |_, v, _, _| { if let (Ok(l), Some(c)) = (v.get::<gdk::FileList>(), w.upgrade()) { for f in l.files() { c.send_file(f) } } true }); c.all.add_controller(d);
         c.fill(); c
     }
-    pub fn names(self: &Rc<Self>, me: &str, friend: &str) { self.me_name.replace(me.into()); self.friend.replace(friend.into()); self.writes.set_text(&t1("{} is writing", friend)); self.fill() }
+    pub fn names(self: &Rc<Self>, me: &str, friend: &str) { if *self.me_name.borrow() == me && *self.friend.borrow() == friend { return } self.me_name.replace(me.into()); self.friend.replace(friend.into()); self.writes.set_text(&t1("{} is writing", friend)); self.fill() }
     pub fn start(self: &Rc<Self>, msgs: Vec<Msg>) { self.talk.replace(msgs); self.fill() }
     fn name(&self, mine: bool) -> String { if mine { self.me_name.borrow().clone() } else { self.friend.borrow().clone() } }
     pub fn delivered(&self, n: u64) { self.delivered.set(n); for s in self.shown.borrow().iter() { if s.mine && s.nr <= n { s.card.remove_css_class("wait") } } }
@@ -96,22 +96,23 @@ impl Chat {
     pub fn hear(self: &Rc<Self>, c: Change, m: Option<Msg>) -> Option<usize> {
         match (c, m) {
             (Change::New(_), Some(m)) => { let here = m.room as usize == self.at.get(); let last = self.talk.borrow().last().is_none_or(|l| (l.at, l.id) < (m.at, m.id)); { let mut t = self.talk.borrow_mut(); let i = t.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); t.insert(i, m.clone()); } if here && last { self.add(&m, true) } else if here { self.fill() } return (!m.mine && !here).then_some(m.room as usize) }
-            (Change::Edited(id), Some(m)) => { self.put(&m); if let Some(x) = self.shown.borrow().iter().find(|x| x.id == id) { x.body.set_markup(&markup(&m.text)); x.body.set_tooltip_text(Some(t("Edited"))); let c = x.card.clone(); c.add_css_class("glow"); glib::timeout_add_local_once(Duration::from_millis(700), move || c.remove_css_class("glow")); } }
+            (Change::Edited(id), Some(m)) => { self.put(&m); if let Some(x) = self.shown.borrow().iter().find(|x| x.id == id) { x.body.set_markup(&markup(&m.text)); x.body.set_tooltip_text(Some(t("Edited"))); if only_emoji(&m.text) { x.body.add_css_class("huge") } else { x.body.remove_css_class("huge") } let c = x.card.clone(); c.add_css_class("glow"); glib::timeout_add_local_once(Duration::from_millis(700), move || c.remove_css_class("glow")); } }
             (Change::Liked(_, e), Some(m)) => { self.put(&m); self.draw_likes(&m, Some(&e)); if self.stick.get() { self.down(260) } }
             (Change::Gone(id), _) => { self.talk.borrow_mut().retain(|m| m.id != id); self.vanish(id) } _ => {}
         } None
     }
     fn put(&self, m: &Msg) { if let Some(x) = self.talk.borrow_mut().iter_mut().find(|x| x.id == m.id) { *x = m.clone() } }
-    pub fn file(&self, h: Hash, b: Arc<Vec<u8>>) { self.waiting.borrow().iter().filter(|w| w.0 == h).for_each(|w| (w.1)(&b)); self.waiting.borrow_mut().retain(|w| w.0 != h); self.files.borrow_mut().insert(h, b); if self.stick.get() { self.down(260) } }
+    pub fn file(&self, h: Hash, b: Arc<Vec<u8>>) { self.waiting.borrow().iter().filter(|w| w.0 == h).for_each(|w| (w.1)(&b)); self.waiting.borrow_mut().retain(|w| w.0 != h); if b.len() <= 6 << 20 { let mut f = self.files.borrow_mut(); if f.values().map(|x| x.len()).sum::<usize>() > 96 << 20 { f.clear() } f.insert(h, b); } if self.stick.get() { self.down(260) } }
     fn want(&self, h: Hash, then: impl Fn(&Arc<Vec<u8>>) + 'static) { if let Some(b) = self.files.borrow().get(&h) { return then(b) } self.waiting.borrow_mut().push((h, Box::new(then))); let _ = self.tell.send(Do::Want(h)); }
     fn pick(self: &Rc<Self>) { let w = self.me.clone(); gtk::FileDialog::new().open(self.all.root().and_downcast_ref::<gtk::Window>(), gtk::gio::Cancellable::NONE, move |f| if let (Ok(f), Some(c)) = (f, w.upgrade()) { c.send_file(f) }) }
-    fn send_file(self: &Rc<Self>, f: gtk::gio::File) { let w = self.me.clone(); glib::spawn_future_local(async move { let name = f.basename().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); let size = f.query_info_future("standard::size", gtk::gio::FileQueryInfoFlags::NONE, glib::Priority::DEFAULT).await.map_or(0, |i| i.size() as u64); let Some(c) = w.upgrade() else { return }; if size > BIGGEST { return c.too_big() } if let Ok((b, _)) = f.load_contents_future().await { c.send_bytes(name, b.to_vec()) } }); }
-    pub fn too_big(&self) { self.bar_text.set_text(t("That file is too big. 100 MB is the most.")); self.bar.spring(Pose::REST, 0.8, 380.0) }
+    fn send_file(self: &Rc<Self>, f: gtk::gio::File) { let w = self.me.clone(); glib::spawn_future_local(async move { let name = f.basename().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); let size = f.query_info_future("standard::size", gtk::gio::FileQueryInfoFlags::NONE, glib::Priority::DEFAULT).await.map_or(0, |i| i.size() as u64); let Some(c) = w.upgrade() else { return }; if size > BIGGEST { return c.too_big() } match f.load_contents_future().await { Ok((b, _)) => c.send_bytes(name, b.to_vec()), Err(_) => c.tell_me(t("That could not be read. A folder has to be packed into one file first.")) } }); }
+    fn tell_me(&self, s: &str) { self.bar_text.set_text(s); self.bar.spring(Pose::REST, 0.8, 380.0) }
+    pub fn too_big(&self) { self.tell_me(t("That file is too big. 100 MB is the most.")) }
     fn send_bytes(&self, name: String, b: Vec<u8>) { let picture = kind(&b).is_some(); let _ = self.tell.send(Do::Send { room: self.at.get() as u8, name, bytes: Arc::new(b), picture }); self.stick.set(true) }
 
     /// To another channel: the page steps aside and the new one comes in from the same direction.
     pub fn go(&self, to: usize) {
-        let from = self.at.replace(to); let d = if to > from { 1.0 } else { -1.0 }; let w = self.me.clone(); self.stop(false); self.much.set(MANY);
+        let from = self.at.replace(to); let d = if to > from { 1.0 } else { -1.0 }; let w = self.me.clone(); self.stop(true); self.much.set(MANY);
         self.page.ease(Pose { y: -14.0 * d, alpha: 0.0, ..Pose::REST }, 90, move || if let Some(c) = w.upgrade() { c.fill(); c.page.set_pose(Pose { y: 24.0 * d, alpha: 0.0, ..Pose::REST }); c.page.spring(Pose::REST, 0.88, 300.0) });
         self.text.grab_focus();
     }
@@ -126,6 +127,8 @@ impl Chat {
         if from > 0 { let b = gtk::Button::with_label(t("Show earlier messages")); b.add_css_class("second"); b.set_halign(gtk::Align::Center); b.set_margin_top(14); let w = self.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.earlier() }); self.list.append(&b) } for m in &here[from..] { self.add(m, false) }
         self.stick.set(true); let s = self.scroll.clone(); glib::idle_add_local_once(move || { let a = s.vadjustment(); a.set_value(a.upper()) });
     }
+    /// Draws the channel once more, without moving.
+    fn again(self: &Rc<Self>) { let (stick, at) = (self.stick.get(), self.scroll.vadjustment().value()); self.fill(); if !stick { self.stick.set(false); let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_millis(60), move || if let Some(c) = w.upgrade() { c.scroll.vadjustment().set_value(at); c.stick.set(false) }); } }
     /// More of what was said before, without the text you are reading moving away.
     fn earlier(self: &Rc<Self>) {
         let first = self.shown.borrow().first().map(|x| x.id); self.much.set(self.much.get() + MANY); self.fill(); self.stick.set(false); let w = self.me.clone();
@@ -141,6 +144,12 @@ impl Chat {
         let n = { let t = self.talk.borrow(); let here = t.iter().filter(|m| m.room as usize == self.at.get()); here.rev().position(|m| m.id == id) }; let Some(n) = n else { return }; if n >= self.much.get() || !self.shown.borrow().iter().any(|x| x.id == id) { self.much.set(self.much.get().max(n + 40)); self.fill() } self.stick.set(false);
         let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_millis(90), move || if let Some(c) = w.upgrade() { c.stick.set(false); c.show(id) });
     }
+    #[cfg(feature = "film")] pub fn heads(&self) -> String { self.shown.borrow().iter().map(|s| if s.when.is_none() { "H" } else { "." }).collect() }
+    #[cfg(feature = "film")] pub fn drop_first(self: &Rc<Self>) { let id = self.shown.borrow().iter().find(|s| s.mine && s.when.is_none()).unwrap().id; self.delete(id) }
+    #[cfg(feature = "film")] pub fn press_edit(self: &Rc<Self>) { let id = self.shown.borrow().iter().rev().find(|s| s.mine).unwrap().id; self.edit(id) }
+    #[cfg(feature = "film")] pub fn writes(&self) -> bool { self.writing.pose().alpha > 0.5 }
+    #[cfg(feature = "film")] pub fn scroll_to(&self, s: &str) -> String { let a = self.scroll.vadjustment(); if let Ok(v) = s.parse() { self.stick.set(false); a.set_value(v) } format!("{:.0}", a.value()) }
+    #[cfg(feature = "film")] pub fn kept(&self) -> usize { self.files.borrow().values().map(|x| x.len()).sum() }
     #[cfg(feature = "film")] pub fn shown(&self) -> usize { self.shown.borrow().len() }
     #[cfg(feature = "film")] pub fn press_earlier(self: &Rc<Self>) { self.earlier() }
     #[cfg(feature = "film")] pub fn seen(&self, id: Id) -> bool { let a = self.scroll.vadjustment(); self.shown.borrow().iter().find(|x| x.id == id).and_then(|x| x.all.compute_point(&self.list, &gtk::graphene::Point::zero())).is_some_and(|p| { let y = p.y() as f64; y >= a.value() - 5.0 && y <= a.value() + a.page_size() }) }
@@ -194,8 +203,8 @@ impl Chat {
     fn delete(self: &Rc<Self>, id: Id) { let _ = self.tell.send(Do::Delete(id)); }
     fn vanish(&self, id: Id) {
         if self.pointed.get() == id { self.point(None) }
-        let i = self.shown.borrow().iter().position(|s| s.id == id); let Some(i) = i else { return }; let s = self.shown.borrow_mut().remove(i); let (l, a) = (self.list.clone(), s.all.clone());
-        s.all.ease(Pose { open: 0.0, x: 26.0, alpha: 0.0, scale: 0.96, y: 0.0 }, 240, move || if a.parent().is_some() { l.remove(&a) }); self.last.set(None)
+        let i = self.shown.borrow().iter().position(|s| s.id == id); let Some(i) = i else { return }; let s = self.shown.borrow_mut().remove(i); let (l, a) = (self.list.clone(), s.all.clone()); let (first, me) = (s.when.is_none(), self.me.clone());      // the name and the day stood above this one: the next one needs them
+        s.all.ease(Pose { open: 0.0, x: 26.0, alpha: 0.0, scale: 0.96, y: 0.0 }, 240, move || { if a.parent().is_some() { l.remove(&a) } if first && let Some(c) = me.upgrade() { c.again() } }); self.last.set(None)
     }
     /// Glides to an older message and lets it glow for a moment.
     fn show(&self, id: Id) {
@@ -220,7 +229,7 @@ impl Chat {
     /// A picture in the chat, or a file to save. The bytes come from the friend, never from the internet.
     fn shows(&self, f: &alcove_core::talk::File) -> gtk::Widget {
         let (name, h) = (f.name.clone(), f.hash); let size = glib::format_size(f.size).to_string();
-        let save = move |b: &gtk::Widget, x: Arc<Vec<u8>>| { let d = gtk::FileDialog::builder().initial_name(name.rsplit(['/', '\\']).next().unwrap_or("file")).build(); d.save(b.root().and_downcast_ref::<gtk::Window>(), gtk::gio::Cancellable::NONE, move |to| if let Ok(to) = to { let _ = to.replace_contents(&x, None, false, gtk::gio::FileCreateFlags::PRIVATE, gtk::gio::Cancellable::NONE); }) };
+        let me = self.me.clone(); let save = move |b: &gtk::Widget, x: Arc<Vec<u8>>| { let me = me.clone(); let d = gtk::FileDialog::builder().initial_name(name.rsplit(['/', '\\']).next().unwrap_or("file")).build(); d.save(b.root().and_downcast_ref::<gtk::Window>(), gtk::gio::Cancellable::NONE, move |to| if let Ok(to) = to { if to.replace_contents(&x, None, false, gtk::gio::FileCreateFlags::PRIVATE, gtk::gio::Cancellable::NONE).is_err() && let Some(c) = me.upgrade() { c.tell_me(t("It could not be saved there.")) } }) };
         if f.picture {
             let p = gtk::Picture::new(); p.set_can_shrink(true); p.set_content_fit(gtk::ContentFit::Contain); let b = gtk::Button::new(); b.add_css_class("picture"); b.set_child(Some(&p)); b.set_halign(gtk::Align::Start); b.set_size_request(220, 124); b.set_tooltip_text(Some(&format!("{} · {size}", f.name))); let m = Motion::new(&b); m.set_halign(gtk::Align::Start); m.set_pose(Pose { alpha: 0.35, scale: 0.97, ..Pose::REST });
             let (m2, b2, p2) = (m.clone(), b.clone(), p.clone()); self.want(h, move |x| if let Some(t) = texture(x) { let k = (420.0 / t.width() as f64).min(320.0 / t.height() as f64).min(1.0); b2.set_size_request((t.width() as f64 * k) as i32, (t.height() as f64 * k) as i32); p2.set_paintable(Some(&t)); m2.spring(Pose::REST, 0.8, 260.0) });
@@ -229,7 +238,8 @@ impl Chat {
         let r = row(12, "filecard"); r.set_halign(gtk::Align::Start); r.append(&gtk::Image::builder().icon_name("text-x-generic-symbolic").pixel_size(26).build()); let v = col(1, ""); let n = label(&f.name, "who"); n.set_ellipsize(gtk::pango::EllipsizeMode::Middle); n.set_max_width_chars(34); v.append(&n); v.append(&label(&size, "quiet")); r.append(&v); let b = icon("document-save-symbolic", t("Save")); r.append(&b);
         let w = self.me.clone(); b.connect_clicked(move |b| if let Some(c) = w.upgrade() { b.set_sensitive(false); let (b, save) = (b.clone(), save.clone()); c.want(h, move |x| { b.set_sensitive(true); save(b.upcast_ref(), x.clone()) }) }); r.upcast()
     }
-    pub fn types(&self, on: bool) { self.writing.spring(if on { Pose::REST } else { Pose { open: 0.0, y: 8.0, alpha: 0.0, ..Pose::REST } }, 0.9, 300.0); if self.stick.get() { self.down(300) } }
+    pub fn types(&self, on: bool) { let n = self.typing.get() + 1; self.typing.set(n); if on { let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_secs(7), move || if let Some(c) = w.upgrade() && c.typing.get() == n { c.types(false) }); }      // somebody who stopped in the middle is not writing any more
+        self.writing.spring(if on { Pose::REST } else { Pose { open: 0.0, y: 8.0, alpha: 0.0, ..Pose::REST } }, 0.9, 300.0); if self.stick.get() { self.down(300) } }
 }
 
 /// What a message says in one line, for answers and quotes.

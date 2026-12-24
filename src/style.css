@@ -10,7 +10,7 @@ window.alcove { background: #14161d; color: #e6e8f0; }
 .chan.on .hash { color: shade(@alcove, 1.25); }
 .new { background: @alcove; border-radius: 99px; min-width: 8px; min-height: 8px; }
 .dot { min-width: 9px; min-height: 9px; border-radius: 99px; background: #4ade80; }
-.dot.seeking { background: #f0b64a; animation: breathe 2.6s ease-in-out infinite; }
+.dot.seeking { background: #f0b64a; animation: breathe 2.6s ease-in-out 5; }
 @keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 alpha(#4ade80, .45); } 50% { box-shadow: 0 0 0 5px alpha(#4ade80, 0); } }
 .quiet { color: #767c92; font-size: 12.5px; }
 .me { background: #171a23; border-radius: 14px; margin: 10px; padding: 9px 10px; }

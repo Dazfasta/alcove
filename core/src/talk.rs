@@ -25,7 +25,11 @@ pub struct Msg { pub id: Id, pub mine: bool, pub room: u8, pub at: u64, pub text
 pub enum Change { New(Id), Edited(Id), Liked(Id, String), Gone(Id) }
 
 #[derive(Default)]
-pub struct Talk { pub mine: Vec<Op>, pub theirs: Vec<Op>, pub msgs: Vec<Msg>, latest: u64 }
+pub struct Talk { pub mine: Vec<Op>, pub theirs: Vec<Op>, pub msgs: Vec<Msg>, latest: u64, /// Likes whose message has not come yet: the two lists are read one after the other.
+    late: Vec<(Id, bool, String, bool)> }
+impl Msg {
+    fn like(&mut self, mine: bool, emoji: &str, on: bool) { let room = self.likes.len() < 40; match self.likes.iter_mut().find(|l| l.0 == emoji) { Some(l) => if mine { l.1 = on } else { l.2 = on }, None if room => self.likes.push((emoji.into(), mine && on, !mine && on)), None => {} } self.likes.retain(|l| l.1 || l.2) }
+}
 impl Talk {
     pub fn get(&self, id: Id) -> Option<&Msg> { self.msgs.iter().rev().find(|m| m.id == id) }
     fn spot(&mut self, id: Id) -> Option<&mut Msg> { self.msgs.iter_mut().rev().find(|m| m.id == id) }
@@ -37,13 +41,11 @@ impl Talk {
         match &op {
             Op::Say { id, room, at, text, answers, file } => if self.get(*id).is_none() && !(text.is_empty() && file.is_none()) {
                 let at = (*at).min(millis() + 120_000); self.latest = self.latest.max(at); let nr = if mine { self.mine.len() } else { self.theirs.len() } as u64 + 1;
-                let m = Msg { id: *id, mine, room: *room, at, text: text.clone(), answers: *answers, file: file.clone(), edited: false, likes: vec![], nr }; let i = self.msgs.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); self.msgs.insert(i, m); change = Some(Change::New(*id));
+                let m = Msg { id: *id, mine, room: *room, at, text: text.clone(), answers: *answers, file: file.clone(), edited: false, likes: vec![], nr }; let mut m = m; self.late.retain(|l| if l.0 == *id { m.like(l.1, &l.2, l.3); false } else { true }); let i = self.msgs.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); self.msgs.insert(i, m); change = Some(Change::New(*id));
             },
-            Op::Edit { id, text } => if let Some(m) = self.spot(*id).filter(|m| m.mine == mine && !text.is_empty()) { if m.text != *text { m.text = text.clone(); m.edited = true; change = Some(Change::Edited(*id)); scrub = true } },
+            Op::Edit { id, text } => if let Some(m) = self.spot(*id).filter(|m| m.mine == mine && !text.is_empty()) { m.edited = true; if m.text != *text { m.text = text.clone(); change = Some(Change::Edited(*id)); scrub = true } },
             Op::Delete { id } => if let Some(i) = self.msgs.iter().position(|m| m.id == *id && m.mine == mine) { self.msgs.remove(i); change = Some(Change::Gone(*id)); scrub = true },
-            Op::Like { id, emoji, on } => if let Some(m) = self.spot(*id) {
-                let room = m.likes.len() < 40; match m.likes.iter_mut().find(|l| l.0 == *emoji) { Some(l) => if mine { l.1 = *on } else { l.2 = *on }, None if room => m.likes.push((emoji.clone(), mine && *on, !mine && *on)), None => {} } m.likes.retain(|l| l.1 || l.2); change = Some(Change::Liked(*id, emoji.clone()));
-            },
+            Op::Like { id, emoji, on } => if let Some(m) = self.spot(*id) { m.like(mine, emoji, *on); change = Some(Change::Liked(*id, emoji.clone())) } else if self.late.len() < 5000 { self.late.push((*id, mine, emoji.clone(), *on)) },
         }
         let list = if mine { &mut self.mine } else { &mut self.theirs };
         if scrub { let (who, new) = match &op { Op::Edit { id, text } => (*id, Some(text.clone())), Op::Delete { id } => (*id, None), _ => unreachable!() };
@@ -65,6 +67,12 @@ mod tests {
         assert_eq!(t.add(true, Op::Delete { id }), (Some(Change::Gone(id)), true)); assert!(t.msgs.is_empty()); let left = format!("{:?}", t.mine); assert!(!left.contains("hello") && !left.contains("secret"), "{left}"); assert_eq!(t.mine.len(), 3);
         // read again from the disk the same thing comes out
         let mut u = Talk::default(); for o in t.mine.clone() { u.add(true, o); } for o in t.theirs.clone() { u.add(false, o); } assert!(u.msgs.is_empty()); assert_eq!((u.mine.len(), u.theirs.len()), (t.mine.len(), t.theirs.len()));
+    }
+    #[test] fn a_like_comes_back_whatever_is_read_first() {
+        let mut t = Talk::default(); let say = |id, s: &str| Op::Say { id, room: 0, at: id as u64, text: s.into(), answers: None, file: None }; t.add(false, say(7, "theirs")); t.add(true, Op::Like { id: 7, emoji: "👍".into(), on: true }); t.add(true, say(8, "mine")); t.add(true, Op::Edit { id: 8, text: "changed".into() });
+        let mut u = Talk::default(); for o in t.mine.clone() { u.add(true, o); } for o in t.theirs.clone() { u.add(false, o); } assert_eq!(u.msgs, t.msgs); assert!(u.msgs[1].edited);
+        // a like that was taken back stays taken back
+        t.add(true, Op::Like { id: 7, emoji: "👍".into(), on: false }); let mut u = Talk::default(); for o in t.mine.clone() { u.add(true, o); } for o in t.theirs.clone() { u.add(false, o); } assert_eq!(u.msgs, t.msgs);
     }
     #[test] fn nonsense_is_counted_but_not_shown() { let mut t = Talk::default(); t.add(false, Op::Say { id: 1, room: 9, at: 0, text: "x".into(), answers: None, file: None }); t.add(false, Op::Like { id: 1, emoji: String::new(), on: true }); assert_eq!((t.theirs.len(), t.msgs.len()), (2, 0)) }
     #[test] fn order_is_the_same_whoever_reads_it() {
