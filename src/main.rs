@@ -28,6 +28,7 @@ fn main() -> gtk::glib::ExitCode {
         let w = window::Alcove::new(app, home, keyring, || alcove_core::link::Setup { port: std::env::var("ALCOVE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0), bootstrap: std::env::var("ALCOVE_BOOT").ok().map(|b| vec![b]), ..Default::default() });
         #[cfg(feature = "film")] film::run(&w);
         let mut a = std::env::args().skip(1); let how = a.next(); if how.as_deref() == Some("--code") { w.code_ready(a.next().unwrap_or_default()) }
+        if how.as_deref() == Some("--try") && let Some(h) = std::env::var_os("ALCOVE_HOME") { w.try_role(a.next().as_deref() == Some("2"), std::path::PathBuf::from(h).with_file_name("code")) }
         if how.as_deref() != Some("--hidden") { w.win.present() } unsafe { w.win.set_data("alcove", w.clone()) }
     });
     app.run_with_args::<&str>(&[])

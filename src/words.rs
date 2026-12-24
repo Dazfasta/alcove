@@ -1,6 +1,11 @@
 //! The words, English and Swedish.
 use std::sync::OnceLock;
 const SV: &[(&str, &str)] = &[
+    ("Look around on your own", "Prova appen själv"),
+    ("Opens two windows that are friends with each other. Nothing in them is kept", "Öppnar två fönster som är vänner med varandra. Inget i dem sparas"),
+    ("Test friend", "Testvän"),
+    ("Me", "Jag"),
+    ("Try your microphone meanwhile", "Prova din mikrofon så länge"),
     ("Show earlier messages", "Visa tidigare meddelanden"),
     ("Search (Ctrl+F)", "Sök (Ctrl+F)"),
     ("Search in everything you have written", "Sök i allt ni har skrivit"),
