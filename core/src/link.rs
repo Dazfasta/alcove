@@ -9,7 +9,10 @@ use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, Signatu
 use std::{net::SocketAddr, sync::{Arc, RwLock}, time::{Duration, Instant}};
 use tokio::{sync::mpsc, task::JoinSet, time::{sleep, timeout}};
 
-const TALK: &[u8] = b"alcove/1";
+/// What we speak, best first. `alcove/1` only had the chat.
+const TALK: [&[u8]; 2] = [b"alcove/2", b"alcove/1"];
+/// Does the friend's Alcove know about voice?
+pub fn has_voice(c: &Connection) -> bool { c.handshake_data().and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok()).and_then(|d| d.protocol).is_some_and(|p| p == TALK[0]) }
 const HEAD: [u8; 12] = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];      // what comes before an Ed25519 key
 
 /// Whose keys we accept. Everybody else is turned away before a single word is said.
@@ -40,9 +43,9 @@ fn configs_with(me: &Me, friends: Arc<RwLock<Vec<Public>>>, kx_groups: Vec<&'sta
     let how = Arc::new(CryptoProvider { kx_groups, ..lc::default_provider() });
     let key = lc::sign::any_eddsa_type(&PrivatePkcs8KeyDer::from(me.pkcs8()))?; let mut spki = HEAD.to_vec(); spki.extend(me.public()); let mine = Arc::new(CertifiedKey::new(vec![CertificateDer::from(spki)], key)); let only = Arc::new(Only { friends, how: how.clone() });
     let mut s = rustls::ServerConfig::builder_with_provider(how.clone()).with_protocol_versions(&[&rustls::version::TLS13])?.with_client_cert_verifier(only.clone()).with_cert_resolver(Arc::new(rustls::server::AlwaysResolvesServerRawPublicKeys::new(mine.clone())));
-    s.alpn_protocols = vec![TALK.to_vec()]; s.send_tls13_tickets = 0; s.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    s.alpn_protocols = TALK.map(|t| t.to_vec()).into(); s.send_tls13_tickets = 0; s.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
     let mut c = rustls::ClientConfig::builder_with_provider(how).with_protocol_versions(&[&rustls::version::TLS13])?.dangerous().with_custom_certificate_verifier(only).with_client_cert_resolver(Arc::new(rustls::client::AlwaysResolvesClientRawPublicKeys::new(mine)));
-    c.alpn_protocols = vec![TALK.to_vec()]; c.resumption = rustls::client::Resumption::disabled(); c.enable_sni = false;
+    c.alpn_protocols = TALK.map(|t| t.to_vec()).into(); c.resumption = rustls::client::Resumption::disabled(); c.enable_sni = false;
     let mut t = TransportConfig::default(); t.keep_alive_interval(Some(Duration::from_secs(8))).max_idle_timeout(Some(VarInt::from_u32(20_000).into())); let t = Arc::new(t);
     let mut s = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(s)?)); s.transport_config(t.clone()); let mut c = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(c)?)); c.transport_config(t); Ok((s, c))
 }
@@ -99,7 +102,8 @@ impl Link {
             loop { tokio::select! {
                 Some(c) = finds.recv() => { let Some(w) = whose(&c) else { continue }; if f.who.is_some_and(|x| x != w) { continue } let first = self.me.public() < w;
                     if first { if let Some(r) = shake(c, w, true).await { return r } } else { waiting.spawn(shake(c, w, false)); } }
-                Some(Ok(Some(r))) = waiting.join_next(), if !waiting.is_empty() => return r,
+                // one that came to nothing is only taken off the list: the others are still waited for
+                r = waiting.join_next(), if !waiting.is_empty() => if let Some(Ok(Some(r))) = r { return r },
             } }
         };
         tokio::select! { r = agree => { tell(Step::Connected); Ok(r) } _ = search => Err(Error::from("stopped")) }

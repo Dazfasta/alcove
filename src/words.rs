@@ -1,6 +1,9 @@
 //! The words, English and Swedish.
 use std::sync::OnceLock;
 const SV: &[(&str, &str)] = &[
+    ("Cancel the code", "Ångra koden"),
+    ("Show the code", "Visa koden"),
+    ("Show", "Visa"),
     ("general", "allmänt"),
     ("games", "spel"),
     ("pictures", "bilder"),
@@ -76,7 +79,7 @@ const SV: &[(&str, &str)] = &[
     ("One of you makes a code and sends it to the other. You only need it once.", "En av er gör en kod och skickar den till den andra. Den behövs bara en gång."),
     ("Make a code", "Gör en kod"),
     ("I have a code", "Jag har en kod"),
-    ("Send the code to your friend, and only to your friend. Leave Alcove open until you have found each other.", "Skicka koden till din vän, och bara till din vän. Ha Alcove öppet tills ni har hittat varandra."),
+    ("Send the code to your friend, and only to your friend. The code works until you have found each other, also if you close Alcove in between.", "Skicka koden till din vän, och bara till din vän. Koden gäller tills ni har hittat varandra, även om du stänger Alcove emellan."),
     ("Waiting for your friend", "Väntar på din vän"),
     ("Looking for the one who made the code. Your friend has to have Alcove open too.", "Letar efter den som gjorde koden. Din vän måste också ha Alcove öppet."),
     ("Paste the code you got", "Klistra in koden du fick"),

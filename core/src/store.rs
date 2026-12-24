@@ -1,5 +1,5 @@
 //! What is kept on this computer, always encrypted. The key lives in the system's keyring, opened when you log in.
-use crate::{Error, Result, keys::{Me, Public, Secret, random}, link::Friend, place::Side, talk::{Hash, Op, Talk}};
+use crate::{Error, Result, keys::{Code, Me, Public, Secret, random}, link::Friend, place::Side, talk::{Hash, Op, Talk}};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::{Aead, Payload}};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, os::unix::fs::{OpenOptionsExt, PermissionsExt}, path::{Path, PathBuf}};
@@ -30,6 +30,10 @@ impl Store {
 
     pub fn me(&self) -> Result<Self_> { match fs::read(self.dir.join("me")) { Ok(b) => Ok(postcard::from_bytes(&self.unseal("me", &b)?)?), Err(_) => { let m = Self_ { seed: *Me::new().seed(), ..Default::default() }; self.save(&m)?; Ok(m) } } }
     pub fn save(&self, m: &Self_) -> Result<()> { write(&self.dir.join("me"), &self.seal("me", &postcard::to_allocvec(m)?)) }
+
+    /// A code that is waiting for its friend, so that it still works after a restart. The bool: did we make it?
+    pub fn code(&self) -> Option<(Code, bool)> { let b = self.unseal("code", &fs::read(self.dir.join("code")).ok()?).ok()?; let (s, made): (String, bool) = postcard::from_bytes(&b).ok()?; Some((Code::read(&s)?, made)) }
+    pub fn keep_code(&self, c: Option<&(Code, bool)>) -> Result<()> { let p = self.dir.join("code"); match c { Some((c, made)) => write(&p, &self.seal("code", &postcard::to_allocvec(&(c.to_string(), made))?)), None => { let _ = fs::remove_file(p); Ok(()) } } }
 
     fn log(&self) -> PathBuf { self.dir.join("talk") }
     fn line(&self, i: u64, mine: bool, o: &Op) -> Result<Vec<u8>> { let c = self.seal(&format!("talk {i}"), &postcard::to_allocvec(&(mine, o))?); let mut v = (c.len() as u32).to_le_bytes().to_vec(); v.extend(c); Ok(v) }
