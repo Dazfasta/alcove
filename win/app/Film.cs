@@ -1,0 +1,29 @@
+using Microsoft.UI.Xaml;
+using System;
+using System.IO;
+using System.Linq;
+namespace Alcove;
+/// <summary>Drives the real window for tests, with the same words as on Linux: ALCOVE_FILM=folder, ALCOVE_ROLE=a or b.</summary>
+static class Film
+{
+    public static void Run(Main w, string dir)
+    {
+        string me = Environment.GetEnvironmentVariable("ALCOVE_ROLE") ?? "a"; int n = 0; var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) }; t.Tick += (s, e) =>
+        {
+            string all; try { all = File.ReadAllText(Path.Combine(dir, me + ".do")); } catch { return; } if (!all.EndsWith('\n')) return; var L = all.Split('\n'); if (n >= L.Length - 1) return; var l = L[n++].TrimEnd('\r'); int i = l.IndexOf(' '); var (what, text) = i < 0 ? (l, "") : (l[..i], l[(i + 1)..]); string r = "";
+            try
+            {
+                switch (what)
+                {
+                    case "name": w.Rename(text); break; case "make": Engine.Do("invite"); break; case "code" or "number" or "online" or "friend" or "state": r = w.Get(what); break; case "paste": w.JoinWith(text); break; case "same": w.Same(); break; case "add" or "have": break; case "forget": w.Forget(); break;
+                    case "say": w.chat.FilmType(text); w.chat.Say(); break; case "type": w.chat.FilmType(text); break; case "text": r = w.chat.FilmText(); break; case "like": w.chat.FilmLike(text); break; case "edit": w.chat.FilmEdit(text); break; case "send": w.chat.SendFile(text); break; case "go": w.Go(int.Parse(text)); break; case "writes": r = w.chat.Writes ? "true" : "false"; break; case "heads": r = w.chat.Heads; break; case "shown": r = w.chat.Count.ToString(); break; case "many": for (int k = 0; k < int.Parse(text); k++) Engine.Do("say", ("room", 0), ("text", $"message nr {k} about something")); break; case "find": r = w.chat.Search(text).Count().ToString(); break;
+                    case "join": w.call.Join(); break; case "leave": w.call.Leave(); break; case "them" or "incall" or "music": r = w.call.Film(what); break; case "heard": r = w.call.Heard.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture); w.call.Heard = 0; break; case "tune": r = w.call.Tune.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture); w.call.Tune = 0; break; case "play": w.call.Play(text); break;
+                    case "settings": w.Settings(); break; case "close": w.Shut(); break; case "wrong": r = w.WrongNow; break; case "quit": w.QuitAll(); return; default: r = "?"; break;
+                }
+            }
+            catch (Exception x) { r = "WRONG " + x.Message; }
+            File.AppendAllText(Path.Combine(dir, me + ".did"), n + " " + r + "\n");
+        }; t.Start(); Keep = t;
+    }
+    static DispatcherTimer Keep;
+}

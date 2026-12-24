@@ -64,7 +64,17 @@ dependencies = [
  "quinn",
  "rustls",
  "serde",
+ "socket2",
  "tokio",
+]
+
+[[package]]
+name = "alcove-engine"
+version = "0.0.1"
+dependencies = [
+ "alcove-core",
+ "opus",
+ "serde_json",
 ]
 
 [[package]]
@@ -2523,6 +2533,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aca39cf52b03268400c16eeb9b56382ea3c3353409309b63f5c8f0b1faf42754"
 dependencies = [
  "pastey",
+]
+
+[[package]]
+name = "opus"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33718946cc77d4032911d4efe03a66dbcbfbd2bb16c3da06aaeadcc637c32216"
+dependencies = [
+ "opusic-sys",
+]
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
 ]
 
 [[package]]

@@ -26,4 +26,5 @@ lto = "thin"
 strip = true
 
 [workspace]
-members = ["core"]
+members = ["core", "win/engine"]
+default-members = [".", "core"]

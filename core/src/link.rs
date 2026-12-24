@@ -134,7 +134,7 @@ pub(crate) mod tests {
     pub fn pair() -> (Friend, Friend) { let s = Code::new().secret(); (Friend { secrets: vec![s], side: Side::A, who: None }, Friend { secrets: vec![s], side: Side::B, who: None }) }
     fn set(net: &mainline::Testnet) -> Setup { Setup { port: 0, bootstrap: Some(net.bootstrap.clone()), ask_router: false } }
     #[tokio::test(flavor = "multi_thread")] async fn two_find_each_other_and_talk() {
-        let net = mainline::Testnet::new(20).unwrap(); let (a, b) = (Link::new(Me::new(), set(&net)).unwrap(), Link::new(Me::new(), set(&net)).unwrap()); let (fa, fb) = pair();
+        let net = mainline::Testnet::builder(20).build().unwrap(); let (a, b) = (Link::new(Me::new(), set(&net)).unwrap(), Link::new(Me::new(), set(&net)).unwrap()); let (fa, fb) = pair();
         let (x, y) = timeout(Duration::from_secs(60), async { tokio::join!(a.meet(&fa, |s| println!("a {s:?}")), b.meet(&fb, |s| println!("b {s:?}"))) }).await.expect("in time"); let ((x, wx), (y, wy)) = (x.unwrap(), y.unwrap());
         assert_eq!((wx, wy), (b.me().public(), a.me().public())); let mut s = x.open_uni().await.unwrap(); s.write_all(b"hello").await.unwrap(); s.finish().unwrap(); let mut r = y.accept_uni().await.unwrap(); assert_eq!(r.read_to_end(99).await.unwrap(), b"hello");
         x.send_datagram(b"voice"[..].into()).unwrap(); assert_eq!(&y.read_datagram().await.unwrap()[..], b"voice");

@@ -1,0 +1,150 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.System;
+using static Alcove.Kit;
+using static Alcove.W;
+namespace Alcove;
+
+/// <summary>What search found.</summary>
+class Hit { public string Id, Who, What; public int Room; public override string ToString() => Who + "\n" + What; }
+
+/// <summary>The conversation: messages, answers, reactions, the box you write in.</summary>
+class Chat
+{
+    class Shown { public Msg M; public Border Card; public TextBlock Body; public StackPanel Likes; public bool Head; public TextBlock When; }
+    static readonly string[] Rooms = { "general", "games", "pictures" }; const int Many = 300;
+    readonly Main win; public readonly Grid All = Rows(Star, Auto, Auto, Auto); readonly StackPanel list = new() { VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(0, 0, 0, 8) }; readonly ScrollViewer scroll; readonly TextBox text; readonly TextBlock writes = Text("", 12.5, false, Quiet), barText = Text("", 13, false, Quiet); readonly StackPanel writing; readonly Border bar; readonly Button jump, send;
+    List<Msg> talk = new(); readonly List<Shown> shown = new(); readonly Dictionary<string, byte[]> files = new(); readonly List<(string H, Action<byte[]> F)> wants = new(); int at, much = Many, typing; long delivered; string day = ""; bool? last; bool stick = true; string answering, editing; DateTime? typed; string mine = null, theirs = null; readonly StackPanel tools; Shown pointed;
+
+    public Chat(Main w)
+    {
+        win = w; scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled }; list.SetBinding(FrameworkElement.MinHeightProperty, new Microsoft.UI.Xaml.Data.Binding { Source = scroll, Path = new PropertyPath("ViewportHeight") });
+        list.ChildrenTransitions = null; All.Children.Add(scroll);
+        jump = new Button { Content = Row(7, Text(T("To the latest"), 13, true), Icon("\uE70D", 11)), Style = Sty("AccentButtonStyle"), CornerRadius = new CornerRadius(16), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 10), Opacity = 0, IsHitTestVisible = false, OpacityTransition = new ScalarTransition() }; jump.Click += (s, e) => { stick = true; Down(); }; All.Children.Add(jump);
+        scroll.ViewChanged += (s, e) => { double far = scroll.ScrollableHeight - scroll.VerticalOffset; jump.Opacity = far > 260 ? 1 : 0; jump.IsHitTestVisible = far > 260; if (!e.IsIntermediate) stick = far < 120; }; list.SizeChanged += (s, e) => { if (stick) Down(e.PreviousSize.Height == 0); }; scroll.SizeChanged += (s, e) => { if (stick) Down(true); };
+        ring = new ProgressRing { Width = 13, Height = 13, IsActive = false }; writing = Row(8, ring, writes); writing.Margin = new Thickness(26, 2, 0, 2); writing.Visibility = Visibility.Collapsed; All.Children.Add(writing.At(0, 1));
+        var bg = Cols(Star, Auto); bg.Children.Add(barText); bg.Children.Add(Bare("\uE711", T("Cancel"), () => Stop(true), 30, 28).At(1)); bar = new Border { Child = bg, Margin = new Thickness(26, 4, 26, 0), Padding = new Thickness(14, 4, 6, 4), CornerRadius = new CornerRadius(7, 7, 0, 0), Background = B(0x14FFFFFF), Visibility = Visibility.Collapsed }; All.Children.Add(bar.At(0, 2));
+        // ---- the box you write in
+        text = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 160, BorderThickness = new Thickness(0), Background = B(0), FontSize = 15, Padding = new Thickness(4, 7, 4, 7), VerticalAlignment = VerticalAlignment.Center, MaxLength = 8000 }; foreach (var k in new[] { "TextControlBackgroundFocused", "TextControlBackgroundPointerOver", "TextControlBorderBrushFocused", "TextControlBorderBrushPointerOver" }) text.Resources[k] = B(0); text.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
+        send = Press("\uE724", T("Send"), Say, 34, 34); send.Style = Sty("AccentButtonStyle"); send.Padding = new Thickness(0); send.Opacity = 0; send.OpacityTransition = new ScalarTransition();
+        var smile = Bare("\uE76E", T("Emoji"), () => { text.Focus(FocusState.Programmatic); Tray.EmojiPanel(); }); var plus = Bare("\uE710", T("Add a file"), Pick); var wg = Cols(Auto, Star, Auto, Auto); wg.ColumnSpacing = 4; wg.Children.Add(plus); wg.Children.Add(text.At(1)); wg.Children.Add(smile.At(2)); wg.Children.Add(send.At(3)); foreach (var x in new[] { plus, smile, send }) x.VerticalAlignment = VerticalAlignment.Bottom;
+        var line = new Border { Child = wg, Margin = new Thickness(18, 4, 18, 18), Padding = new Thickness(6), CornerRadius = new CornerRadius(6), Background = B(0x12FFFFFF), BorderBrush = B(0x18FFFFFF), BorderThickness = new Thickness(1, 1, 1, 2) }; text.GotFocus += (s, e) => line.BorderBrush = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1), GradientStops = { new GradientStop { Color = C(0x18FFFFFF), Offset = .96 }, new GradientStop { Color = Accent.Color, Offset = .97 } } }; text.LostFocus += (s, e) => line.BorderBrush = B(0x18FFFFFF); All.Children.Add(line.At(0, 3));
+        text.TextChanged += (s, e) => { bool any = text.Text.Length > 0; send.Opacity = any ? 1 : 0; send.IsHitTestVisible = any; if (any && (typed == null || DateTime.UtcNow - typed > TimeSpan.FromSeconds(3))) { typed = DateTime.UtcNow; Engine.Do("typing", ("on", true)); } if (!any && typed != null) { typed = null; Engine.Do("typing", ("on", false)); } };
+        text.PreviewKeyDown += (s, e) => { bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down); if (e.Key == VirtualKey.Enter && !shift) { e.Handled = true; Say(); } else if (e.Key == VirtualKey.Escape && (answering ?? editing) != null) { e.Handled = true; Stop(true); } else if (e.Key == VirtualKey.Up && text.Text == "") { var m = talk.LastOrDefault(m => m.Mine && m.Room == at && m.File == null); if (m != null) { e.Handled = true; Edit(m); } } };
+        text.Paste += async (s, e) => { var c = Clipboard.GetContent(); if (c.Contains(StandardDataFormats.Bitmap) && !c.Contains(StandardDataFormats.Text)) { e.Handled = true; await PastePicture(c); } else if (c.Contains(StandardDataFormats.StorageItems)) { e.Handled = true; foreach (var f in (await c.GetStorageItemsAsync()).OfType<StorageFile>()) SendFile(f.Path); } };
+        All.AllowDrop = true; All.Background = B(0); All.DragOver += (s, e) => { if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy; }; All.Drop += async (s, e) => { if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return; foreach (var f in await e.DataView.GetStorageItemsAsync()) if (f is StorageFile x) SendFile(x.Path); else TellMe("That could not be read. A folder has to be packed into one file first."); };
+        // ---- one little toolbar, moved to the message under the pointer
+        tools = Row(1); foreach (var e in new[] { "👍", "😂", "❤️" }) { var b = new Button { Content = e, Style = Sty("SubtleButtonStyle"), Width = 32, Height = 30, Padding = new Thickness(0) }; b.Click += (s, _) => { if (pointed != null) Like(pointed.M.Id, e); }; tools.Children.Add(b); }
+        void Tool(string g, string tip, Action<Msg> f) { var b = Bare(g, T(tip), () => { if (pointed != null) f(pointed.M); }, 32, 30); b.Tag = tip; ((FontIcon)b.Content).FontSize = 13; tools.Children.Add(b); }
+        Tool("\uE97A", "Answer", m => { Doing(T("Answering") + "  " + (m.Mine ? T("yourself") : win.Friend_) + "  " + m.Says.Replace('\n', ' ')); answering = m.Id; }); Tool("\uE8C8", "Copy", m => { var p = new DataPackage(); p.SetText(m.Text); Clipboard.SetContent(p); }); Tool("\uE70F", "Edit", Edit); Tool("\uE74D", "Delete", m => Engine.Do("delete", ("id", m.Id)));
+    }
+    static readonly Brush Back = B(0xFF2A2E3E);
+
+    // ---------------- what the engine says
+    public void Start(List<Msg> m) { talk = m; Fill(); }
+    public void Names() { string a = win.Me_, b = win.Friend_; if (a == mine && b == theirs) return; mine = a; theirs = b; writes.Text = T("{} is writing", b); Fill(); }
+    string Name(bool m) => m ? win.Me_ : win.Friend_;
+    public void Delivered(long n) { delivered = n; foreach (var s in shown) if (s.M.Mine && s.M.Nr <= n) s.Card.Opacity = 1; }
+    public int? Changed(string what, string id, string emoji, Msg m)
+    {
+        if (what == "new" && m != null) { bool here = m.Room == at; int i = talk.FindIndex(x => x.At > m.At || x.At == m.At && string.CompareOrdinal(x.Id.PadLeft(32, '0'), m.Id.PadLeft(32, '0')) > 0); if (i < 0) talk.Add(m); else talk.Insert(i, m); if (here && i < 0) Add(m, true); else if (here) Fill(); return !m.Mine && !here ? m.Room : null; }
+        if (what == "gone") { talk.RemoveAll(x => x.Id == id); Vanish(id); return null; }
+        int k = talk.FindIndex(x => x.Id == id); if (k < 0 || m == null) return null; talk[k] = m; var s = shown.Find(x => x.M.Id == id); if (s == null) return null; s.M = m;
+        if (what == "edited") { Body(s.Body, m); Tip(s.Body, T("Edited")); Glow(s); } if (what == "liked") Likes(s, emoji); return null;
+    }
+    public void File_(string h, byte[] b) { foreach (var w in wants.Where(w => w.H == h).ToList()) w.F(b); wants.RemoveAll(w => w.H == h); if (b.Length <= 6 << 20) { if (files.Values.Sum(x => (long)x.Length) > 96 << 20) files.Clear(); files[h] = b; } }
+    void Want(string h, Action<byte[]> f) { if (files.TryGetValue(h, out var b)) { f(b); return; } wants.Add((h, f)); Engine.Do("want", ("hash", h)); }
+    public async void Types(bool on) { int n = ++typing; ring.IsActive = on; writing.Visibility = on ? Visibility.Visible : Visibility.Collapsed; if (on) { await Task.Delay(7000); if (n == typing) Types(false); } }
+    public void TooBig() => TellMe("That file is too big. 100 MB is the most.");
+    void TellMe(string s) { barText.Text = T(s); bar.Visibility = Visibility.Visible; }
+
+    // ---------------- drawing
+    public void Go(int r) { Stop(true); at = r; much = Many; Fill(); Arrive(scroll, 14, 1); text.Focus(FocusState.Programmatic); }
+    public void Fill()
+    {
+        text.PlaceholderText = T("Message #{}", T(Rooms[at])); Point(null); list.Children.Clear(); shown.Clear(); day = ""; last = null; wants.Clear(); var here = talk.Where(m => m.Room == at).ToList(); int from = Math.Max(0, here.Count - much);
+        if (from == 0) { var g = new Grid { Width = 58, Height = 58, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(29), Background = B(0x14FFFFFF) }; var h = Text("#", 28, true); h.HorizontalAlignment = HorizontalAlignment.Center; g.Children.Add(h); list.Children.Add(Col(4, g, Text(T("This is the start of #{}", T(Rooms[at])), 22, true), Text(T("Links are only text. Nothing is contacted until you click."), 12.5, false, Quiet)).Pad(24, 20, 24, 8)); }
+        else { var b = new Button { Content = T("Show earlier messages"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) }; b.Click += (s, e) => { var top = shown.FirstOrDefault()?.M.Id; much += Many; Fill(); stick = false; if (top != null) To(top, false); }; list.Children.Add(b); }
+        foreach (var m in here.Skip(from)) Add(m, false); stick = true; Down(true);
+    }
+    void Add(Msg m, bool alive)
+    {
+        var t = DateTimeOffset.FromUnixTimeMilliseconds(m.At).LocalDateTime; var d = t.ToString("yyyy-MM-dd");
+        if (d != day) { day = d; last = null; string s = t.Date == DateTime.Today ? T("Today") : t.Date == DateTime.Today.AddDays(-1) ? T("Yesterday") : t.ToString("d MMMM yyyy"); var g = Cols(Star, Auto, Star); foreach (int i in new[] { 0, 2 }) g.Children.Add(new Border { Height = 1, Background = B(0x14FFFFFF), VerticalAlignment = VerticalAlignment.Center }.At(i)); g.Children.Add(Text(s, 12, true, Quiet).At(1).Pad(14, 0, 14)); list.Children.Add(g.Pad(24, 14, 24, 4)); }
+        bool head = last != m.Mine || m.Answers != null; last = m.Mine; var col = new StackPanel { Spacing = 2 }; var x = new Shown { M = m, Head = head };
+        if (m.Answers != null && talk.Find(q => q.Id == m.Answers) is Msg q) { var f = new Face(16, q.Mine ? Me : Friend) { Name_ = Name(q.Mine) }; var r = Row(7, new Border { Width = 22, Height = 8, BorderBrush = B(0xFF4A5068), BorderThickness = new Thickness(2, 2, 0, 0), CornerRadius = new CornerRadius(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom }, f, Text(Name(q.Mine), 13, true), Text(q.Says.Replace('\n', ' '), 13, false, Quiet)); r.Pad(19, 0, 0, 2); r.Background = B(0); ((TextBlock)r.Children[3]).MaxWidth = 460; r.Tapped += (s, e) => To(q.Id); col.Children.Add(r); }
+        var row = Cols(Px(38), Star); row.ColumnSpacing = 14; var v = Col(2);
+        if (head) { row.Children.Add(new Face(38, m.Mine ? Me : Friend) { Name_ = Name(m.Mine), VerticalAlignment = VerticalAlignment.Top }); v.Children.Add(Row(9, Text(Name(m.Mine), 14.5, true), Text(t.ToString("HH:mm"), 12, false, Quiet))); } else { x.When = Text(t.ToString("HH:mm"), 10.5, false, Quiet); x.When.HorizontalAlignment = HorizontalAlignment.Center; x.When.Opacity = 0; row.Children.Add(x.When); }
+        x.Body = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 15, IsTextSelectionEnabled = true }; if (m.File == null) { Body(x.Body, m); v.Children.Add(x.Body); } else v.Children.Add(Shows(m.File)); if (m.Edited) Tip(x.Body, T("Edited")); x.Likes = Row(5); v.Children.Add(x.Likes); row.Children.Add(v.At(1)); col.Children.Add(row);
+        x.Card = new Border { Child = new Grid { Children = { col } }, Padding = new Thickness(24, head ? 9 : 2, 24, 2), Background = B(0), Opacity = m.Mine && m.Nr > delivered ? .55 : 1, OpacityTransition = new ScalarTransition(), BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(260) } }; x.Card.PointerEntered += (s, e) => Point(x); x.Card.PointerExited += (s, e) => { if (pointed == x) Point(null); };
+        shown.Add(x); Likes(x, null); list.Children.Add(x.Card); if (alive) { if (m.Mine) stick = true; x.Card.Loaded += (s, e) => Arrive(((Border)s).Child, 18); }
+    }
+    static void Body(TextBlock b, Msg m)
+    {
+        b.Inlines.Clear(); int n = m.Text.EnumerateRunes().Count(r => r.Value is not (0xfe0f or 0x200d or ' ')); bool big = n is > 0 and <= 3 && m.Text.EnumerateRunes().All(r => r.Value > 0x2190); b.FontSize = big ? 38 : 15;
+        // links can be clicked, and that is all: nothing is looked up, and there is no preview
+        foreach (var part in System.Text.RegularExpressions.Regex.Split(m.Text, @"(?<=\s)|(?=\s)")) if ((part.StartsWith("https://") || part.StartsWith("http://")) && Uri.TryCreate(part, UriKind.Absolute, out var u)) { var h = new Hyperlink { Foreground = Accent, UnderlineStyle = UnderlineStyle.None }; h.Inlines.Add(new Run { Text = part }); h.Click += (s, e) => _ = Launcher.LaunchUriAsync(u); ToolTipService.SetToolTip(h, part); b.Inlines.Add(h); } else if (part != "") b.Inlines.Add(new Run { Text = part });
+    }
+    void Likes(Shown x, string fresh)
+    {
+        x.Likes.Children.Clear(); x.Likes.Visibility = x.M.Likes.Count > 0 ? Visibility.Visible : Visibility.Collapsed; x.Likes.Margin = new Thickness(0, x.M.Likes.Count > 0 ? 4 : 0, 0, 0);
+        foreach (var l in x.M.Likes) { var b = new Button { Content = $"{l.E}  {(l.Mine ? 1 : 0) + (l.Theirs ? 1 : 0)}", FontSize = 13, Padding = new Thickness(9, 2, 9, 3), MinHeight = 0, CornerRadius = new CornerRadius(12), Background = l.Mine ? new SolidColorBrush(Accent.Color) { Opacity = .2 } : B(0x10FFFFFF), BorderBrush = l.Mine ? new SolidColorBrush(Accent.Color) { Opacity = .6 } : B(0x12FFFFFF) }; b.Click += (s, e) => Like(x.M.Id, l.E); x.Likes.Children.Add(b); if (l.E == fresh) b.Loaded += (s, e) => Arrive(b, 0, .3f); }
+    }
+    void Like(string id, string e) => Engine.Do("like", ("id", id), ("emoji", e));
+    void Point(Shown x)
+    {
+        if (pointed != null) { ((Grid)pointed.Card.Child).Children.Remove(tools.Parent as Border ?? holder); pointed.Card.Background = B(0); if (pointed.When != null) pointed.When.Opacity = 0; } pointed = x; if (x == null) return;
+        holder ??= new Border { Child = tools, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Background = Back, BorderBrush = B(0x1CFFFFFF), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(3), Margin = new Thickness(0, -12, 0, -40) }; foreach (var b in tools.Children.OfType<Button>()) b.Visibility = (b.Tag as string) switch { "Edit" => x.M.Mine && x.M.File == null, "Delete" => x.M.Mine, "Copy" => x.M.File == null, _ => true } ? Visibility.Visible : Visibility.Collapsed;
+        ((Grid)x.Card.Child).Children.Add(holder); x.Card.Background = B(0x08FFFFFF); if (x.When != null) x.When.Opacity = 1;
+    }
+    Border holder; readonly ProgressRing ring;
+    async void Glow(Shown x) { x.Card.Background = new SolidColorBrush(Accent.Color) { Opacity = .18 }; await Task.Delay(1300); x.Card.Background = B(0); }
+    void Vanish(string id) { int i = shown.FindIndex(s => s.M.Id == id); if (i < 0) return; var x = shown[i]; if (pointed == x) Point(null); shown.RemoveAt(i); list.Children.Remove(x.Card); last = null; if (x.Head) { bool st = stick; double v = scroll.VerticalOffset; Fill(); if (!st) { stick = false; scroll.UpdateLayout(); scroll.ChangeView(null, v, null, true); } } }
+    void Down(bool now = false) { scroll.UpdateLayout(); scroll.ChangeView(null, scroll.ScrollableHeight, null, now); }
+    public void To(string id, bool glow = true) { int n = talk.Where(m => m.Room == at).Reverse().ToList().FindIndex(m => m.Id == id); if (n < 0) return; if (shown.All(s => s.M.Id != id)) { much = Math.Max(much, n + 40); Fill(); } stick = false; scroll.UpdateLayout(); var x = shown.Find(s => s.M.Id == id); if (x == null) return; var y = x.Card.TransformToVisual(list).TransformPoint(new()).Y; scroll.ChangeView(null, Math.Max(0, y - (glow ? scroll.ViewportHeight / 2.5 : 40)), null, !glow); if (glow) Glow(x); }
+    /// <summary>The newest first, from every channel. Only looks in what is on this computer.</summary>
+    public IEnumerable<Hit> Search(string s) { s = s.Trim(); if (s == "") return Array.Empty<Hit>(); return Enumerable.Reverse(talk).Where(m => m.Text.Contains(s, StringComparison.CurrentCultureIgnoreCase) || m.File?.Name.Contains(s, StringComparison.CurrentCultureIgnoreCase) == true).Take(60).Select(m => new Hit { Id = m.Id, Room = m.Room, Who = $"{Name(m.Mine)} · #{T(Rooms[m.Room])} · {DateTimeOffset.FromUnixTimeMilliseconds(m.At).LocalDateTime:d MMM yyyy HH:mm}", What = m.Says.Replace('\n', ' ') }).ToList(); }
+
+    // ---------------- writing and files
+    void Doing(string s) { Stop(false); barText.Text = s; bar.Visibility = Visibility.Visible; text.Focus(FocusState.Programmatic); }
+    void Stop(bool clear) { if (clear && editing != null) text.Text = ""; answering = editing = null; bar.Visibility = Visibility.Collapsed; }
+    void Edit(Msg m) { Doing(T("Editing") + "  " + T("Esc to cancel")); editing = m.Id; text.Text = m.Text; text.SelectionStart = text.Text.Length; }
+    public void Say() { var s = text.Text.Replace("\r\n", "\n").Replace('\r', '\n').Trim(); if (s == "") return; var (a, e) = (answering, editing); text.Text = ""; Stop(false); stick = true; if (e != null) Engine.Do("edit", ("id", e), ("text", s)); else Engine.Do("say", ("room", at), ("text", s), ("answers", a)); }
+    async void Pick() { var p = new Windows.Storage.Pickers.FileOpenPicker(); p.FileTypeFilter.Add("*"); WinRT.Interop.InitializeWithWindow.Initialize(p, WinRT.Interop.WindowNative.GetWindowHandle(win)); if (await p.PickSingleFileAsync() is StorageFile f) SendFile(f.Path); }
+    public async void SendFile(string path) { try { if (new FileInfo(path).Length > 100 << 20) { TooBig(); return; } SendBytes(Path.GetFileName(path), await File.ReadAllBytesAsync(path)); } catch { TellMe("That could not be read. A folder has to be packed into one file first."); } }
+    void SendBytes(string name, byte[] b) { stick = true; Engine.Do(b, "send", ("room", at), ("name", name), ("picture", IsPicture(b))); }
+    async Task PastePicture(DataPackageView c) { try { using var s = await (await c.GetBitmapAsync()).OpenReadAsync(); var d = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(s); var p = await d.GetSoftwareBitmapAsync(); using var o = new Windows.Storage.Streams.InMemoryRandomAccessStream(); var e = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, o); e.SetSoftwareBitmap(p); await e.FlushAsync(); o.Seek(0); var b = new Windows.Storage.Streams.Buffer((uint)o.Size); await o.ReadAsync(b, b.Capacity, Windows.Storage.Streams.InputStreamOptions.None); SendBytes("picture.png", b.ToArray()); } catch { } }
+    /// <summary>Only these four are shown as pictures, and only when the bytes say so themselves.</summary>
+    static bool IsPicture(byte[] b) => b.Length > 12 && (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' || b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff || b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8' || b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P');
+    async void Save(string name, byte[] b) { var p = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(name) }; var x = Path.GetExtension(name); p.FileTypeChoices.Add(x == "" ? "*" : x, new List<string> { x == "" ? "." : x }); WinRT.Interop.InitializeWithWindow.Initialize(p, WinRT.Interop.WindowNative.GetWindowHandle(win)); try { if (await p.PickSaveFileAsync() is StorageFile f) await FileIO.WriteBytesAsync(f, b); } catch { TellMe("It could not be saved there."); } }
+    /// <summary>A picture in the chat, or a file to save. The bytes come from the friend, never from the internet.</summary>
+    FrameworkElement Shows(FileInfo_ f)
+    {
+        var name = f.Name.Split('/', '\\').Last();
+        if (f.Picture)
+        {
+            var im = new Image { Stretch = Stretch.Uniform, MaxWidth = 420, MaxHeight = 320 }; var b = new Button { Content = im, Padding = new Thickness(0), Width = 220, Height = 124, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(8), Background = B(0x0DFFFFFF) }; Tip(b, $"{name} · {Kit.Size(f.Size)}");
+            Want(f.Hash, async d => { if (!IsPicture(d)) return; try { var s = new BitmapImage(); using var ms = new MemoryStream(d); await s.SetSourceAsync(ms.AsRandomAccessStream()); if (s.PixelWidth is 0 or > 16384 || s.PixelHeight > 16384) return; double k = Math.Min(1, Math.Min(420.0 / s.PixelWidth, 320.0 / s.PixelHeight)); b.Width = s.PixelWidth * k; b.Height = s.PixelHeight * k; im.Source = s; } catch { } }); b.Click += (s, e) => Want(f.Hash, d => Save(name, d)); return b;
+        }
+        var btn = Bare("\uE896", T("Save"), null_); btn.Click += (s, e) => { btn.IsEnabled = false; Want(f.Hash, d => { btn.IsEnabled = true; Save(name, d); }); }; var n = Text(name, 14, true); n.MaxWidth = 320; return new Border { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 10, 8, 10), CornerRadius = new CornerRadius(8), Background = B(0x0DFFFFFF), BorderBrush = B(0x12FFFFFF), BorderThickness = new Thickness(1), Child = Row(13, Icon("\uE8A5", 24), Col(1, n, Text(Kit.Size(f.Size), 12.5, false, Quiet)), btn) };
+    }
+    static void null_() { }
+
+    // ---------------- for tests, the same words as on Linux
+    public string FilmText() => string.Join("|", talk.Select(m => (m.Mine ? "+" : "-") + m.Text + (m.File != null ? $"[{m.File.Name}]" : "") + string.Concat(m.Likes.Select(l => l.E))));
+    public void FilmType(string s) => text.Text = s; public void FilmLike(string e) => Like(talk[^1].Id, e); public void FilmEdit(string s) { Edit(talk.Last(m => m.Mine)); text.Text = s; Say(); } public bool Writes => writing.Visibility == Visibility.Visible; public string Heads => string.Concat(shown.Select(s => s.Head ? "H" : ".")); public int Count => shown.Count;
+}

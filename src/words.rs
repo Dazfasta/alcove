@@ -178,6 +178,8 @@ const SV: &[(&str, &str)] = &[
     ("Alcove is made for two. Remove your friend in the settings if you want to add somebody else.", "Alcove är gjord för två. Ta bort din vän i inställningarna om du vill lägga till någon annan."),
     ("That could not be read. A folder has to be packed into one file first.", "Det gick inte att läsa. En mapp måste packas till en fil först."),
     ("It could not be saved there.", "Det gick inte att spara där."),
+    ("Streaming comes later on Windows", "Streama kommer senare på Windows"),
+    ("Open Alcove", "Öppna Alcove"),
     ("That file cannot be played", "Den filen går inte att spela"),
     ("That file is too big. 100 MB is the most.", "Filen är för stor. 100 MB är det mesta."),
     ("Save", "Spara"),

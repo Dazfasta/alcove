@@ -1,0 +1,64 @@
+using Microsoft.UI;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
+using System;
+using System.Numerics;
+using Windows.UI;
+namespace Alcove;
+
+/// <summary>Small helpers for building the window, and the few movements it has.</summary>
+static class Kit
+{
+    public static Color C(uint v) => Color.FromArgb((byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
+    public static SolidColorBrush B(uint v) => new(C(v));
+    public static readonly Color Me = C(0xFF8FD4FF), Friend = C(0xFFFFC58A);
+    public static Brush Res(string n) => (Brush)Application.Current.Resources[n];
+    public static Style Sty(string n) => (Style)Application.Current.Resources[n];
+    public static readonly SolidColorBrush Accent = B(0xFF8094FF), Quiet = B(0xFF9DA3B8), Green = B(0xFF4ADE80), Red = B(0xFFE5484D), Amber = B(0xFFF0B64A);
+    public static StackPanel Row(double gap, params UIElement[] c) { var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = gap }; foreach (var x in c) p.Children.Add(x); return p; }
+    public static StackPanel Col(double gap, params UIElement[] c) { var p = new StackPanel { Spacing = gap }; foreach (var x in c) p.Children.Add(x); return p; }
+    public static TextBlock Text(string s, double size = 14, bool strong = false, Brush b = null) { var t = new TextBlock { Text = s, FontSize = size, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }; if (strong) t.FontWeight = FontWeights.SemiBold; if (b != null) t.Foreground = b; return t; }
+    public static FontIcon Icon(string g, double size = 16, Brush b = null) { var i = new FontIcon { Glyph = g, FontSize = size }; if (b != null) i.Foreground = b; return i; }
+    public static Button Press(string glyph, string tip, Action f, double w = 40, double h = 34) { var b = new Button { Content = Icon(glyph), Width = w, Height = h, Padding = new Thickness(0) }; Tip(b, tip); b.Click += (s, e) => f(); return b; }
+    public static Button Bare(string glyph, string tip, Action f, double w = 36, double h = 34) { var b = Press(glyph, tip, f, w, h); b.Style = Sty("SubtleButtonStyle"); b.Padding = new Thickness(0); return b; }
+    public static Button Word(string s, Action f, bool main = false) { var b = new Button { Content = s, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 36 }; if (main) b.Style = Sty("AccentButtonStyle"); b.Click += (o, e) => f(); return b; }
+    public static void Tip(DependencyObject o, string s) => ToolTipService.SetToolTip(o, s);
+    public static T At<T>(this T e, int col = 0, int row = 0) where T : FrameworkElement { Grid.SetColumn(e, col); Grid.SetRow(e, row); return e; }
+    public static T Pad<T>(this T e, double l, double t = 0, double r = 0, double b = 0) where T : FrameworkElement { e.Margin = new Thickness(l, t, r, b); return e; }
+    public static Grid Cols(params GridLength[] w) { var g = new Grid(); foreach (var x in w) g.ColumnDefinitions.Add(new ColumnDefinition { Width = x }); return g; }
+    public static Grid Rows(params GridLength[] h) { var g = new Grid(); foreach (var x in h) g.RowDefinitions.Add(new RowDefinition { Height = x }); return g; }
+    public static GridLength Star = new(1, GridUnitType.Star), Auto = GridLength.Auto; public static GridLength Px(double v) => new(v);
+
+    /// <summary>It comes in with a small bounce, as everything in Alcove does.</summary>
+    public static void Arrive(UIElement e, float y = 16, float scale = 0.97f)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(e, true); var v = ElementCompositionPreview.GetElementVisual(e); var c = v.Compositor;
+        var m = c.CreateSpringVector3Animation(); m.InitialValue = new Vector3(0, y, 0); m.FinalValue = Vector3.Zero; m.DampingRatio = 0.72f; m.Period = TimeSpan.FromMilliseconds(46); v.StartAnimation("Translation", m);
+        var o = c.CreateScalarKeyFrameAnimation(); o.InsertKeyFrame(0, 0); o.InsertKeyFrame(1, 1); o.Duration = TimeSpan.FromMilliseconds(170); v.StartAnimation("Opacity", o);
+        if (scale != 1) { var s = c.CreateSpringVector3Animation(); s.InitialValue = new Vector3(scale, scale, 1); s.FinalValue = Vector3.One; s.DampingRatio = 0.7f; s.Period = TimeSpan.FromMilliseconds(46); if (e is FrameworkElement f) v.CenterPoint = new Vector3((float)f.ActualWidth / 2, (float)f.ActualHeight / 2, 0); v.StartAnimation("Scale", s); }
+    }
+    /// <summary>Things that make room for each other glide instead of jumping.</summary>
+    public static void Glide(UIElement e)
+    {
+        var v = ElementCompositionPreview.GetElementVisual(e); var c = v.Compositor; var a = c.CreateVector3KeyFrameAnimation(); a.InsertExpressionKeyFrame(1, "this.FinalValue", c.CreateCubicBezierEasingFunction(new Vector2(.2f, .9f), new Vector2(.3f, 1))); a.Duration = TimeSpan.FromMilliseconds(260); a.Target = "Offset"; var i = c.CreateImplicitAnimationCollection(); i["Offset"] = a; v.ImplicitAnimations = i;
+    }
+    public static string Size(long n) => n >= 1 << 20 ? $"{n / 1048576.0:0.0} MB" : n >= 1024 ? $"{n / 1024.0:0} kB" : $"{n} B";
+}
+
+/// <summary>A round face with a letter, and a ring that follows the voice.</summary>
+class Face : Grid
+{
+    readonly TextBlock letter; readonly Microsoft.UI.Xaml.Shapes.Ellipse ring; double level;
+    public Face(double size, Color c)
+    {
+        Width = Height = size; VerticalAlignment = VerticalAlignment.Center; ring = new() { Width = size + 7, Height = size + 7, Margin = new Thickness(-3.5), Stroke = Kit.Green, StrokeThickness = 2, Opacity = 0 }; Children.Add(ring);
+        Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Fill = new SolidColorBrush(c) }); letter = new TextBlock { FontSize = size * .42, FontWeight = FontWeights.Bold, Foreground = Kit.B(0xFF1B1D28), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; Children.Add(letter);
+    }
+    public string Name_ { set { letter.Text = string.IsNullOrEmpty(value) ? "?" : System.Globalization.StringInfo.GetNextTextElement(value).ToUpper(); } }
+    public void Voice(double v) { v = Math.Clamp(v * 1.6, 0, 1); level = v > level ? v : level * .7 + v * .3; if (level < .04) level = 0; ring.Opacity = level; }
+}

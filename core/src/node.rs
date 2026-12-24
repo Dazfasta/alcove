@@ -192,7 +192,7 @@ async fn take_it(room: &Arc<Room>, h: Hash, mut r: RecvStream) -> Result<()> {
 mod tests {
     use super::*; use crate::store::tests::dir; use std::sync::OnceLock;
     static NET: OnceLock<Vec<String>> = OnceLock::new(); fn setup() -> Setup { Setup { port: 0, bootstrap: NET.get().cloned(), ask_router: false } }
-    fn net() { NET.get_or_init(|| { let n = mainline::Testnet::new(20).unwrap(); let b = n.bootstrap.clone(); std::mem::forget(n); b }); }
+    fn net() { NET.get_or_init(|| { let n = mainline::Testnet::builder(20).build().unwrap(); let b = n.bootstrap.clone(); std::mem::forget(n); b }); }
     struct T { n: Node, d: PathBuf }
     impl T {
         fn at(d: PathBuf) -> Self { T { n: Node::start(Options { dir: d.clone(), keyring: false, setup }), d } }

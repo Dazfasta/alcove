@@ -1,0 +1,174 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Windows.System;
+using static Alcove.Kit;
+using static Alcove.W;
+namespace Alcove;
+
+/// <summary>The window around the conversation: the friend, the channels, the call, the code, settings.</summary>
+public sealed partial class Main : Window
+{
+    static readonly string[] Rooms = { "general", "games", "pictures" };
+    static readonly (string, uint)[] Colors_ = { ("Blue", 0xFF8094FF), ("Mint", 0xFF35C79A), ("Rose", 0xFFF0709B), ("Amber", 0xFFF0A24A), ("Violet", 0xFFA77BF3) };
+    string me = "", friend, number = ""; bool compared, online, keyring; bool? waiting; int at; string code = "";
+    internal readonly Chat chat; readonly Grid root = Rows(Px(46), Star), body, empty;
+    readonly AutoSuggestBox find = new(); readonly TextBlock friendName = Text("Alcove", 17, true), state = Text("", 12.5, false, Quiet), roomName = Text("", 16, true), lockText = Text("", 12.5, true), meName = Text("", 14, true), theirState = Text("", 12.5, false, Quiet), theirName = Text(""), myName = Text("");
+    readonly Microsoft.UI.Xaml.Shapes.Ellipse dot = new() { Width = 8, Height = 8, Fill = Amber }; readonly Button mate, lockB; readonly ListView chans = new() { SelectionMode = ListViewSelectionMode.Single, Padding = new Thickness(0) }; readonly Microsoft.UI.Xaml.Shapes.Ellipse[] news = new Microsoft.UI.Xaml.Shapes.Ellipse[3];
+    readonly Face meFace = new(32, Kit.Me), theirFace = new(34, Kit.Friend), myFace = new(34, Kit.Me); readonly Border people; readonly InfoBar bar = new() { IsClosable = true, Severity = InfoBarSeverity.Warning, Margin = new Thickness(18, 10, 18, 0) }; readonly Grid stage = new();
+    readonly ProgressRing waitRing = new() { Width = 18, Height = 18, IsActive = false }; readonly StackPanel waitNote; readonly Button begin; readonly Grid side;
+    internal readonly Call call;
+
+    public Main()
+    {
+        Title = "Alcove"; SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt }; ExtendsContentIntoTitleBar = true; AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "alcove.ico"));
+        ((OverlappedPresenter)AppWindow.Presenter).PreferredMinimumWidth = 760; ((OverlappedPresenter)AppWindow.Presenter).PreferredMinimumHeight = 520; Place();
+        root.Background = B(Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported() ? 0x8C171A2Bu : 0xFF1A1D2Bu);          // a breath of blue over the glass. Windows 10 has no such glass: a calm colour instead
+        chat = new Chat(this); call = new Call(this);
+
+        // ---- the bar on top, with the search in the middle as in Windows' own apps
+        var top = Cols(Px(200), Star, Px(200)); top.Children.Add(Row(11, new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "alcove.ico"))) { DecodePixelWidth = 40 }, Width = 20, Height = 20 }, Text("Alcove", 12.5)).Pad(18));
+        find.PlaceholderText = T("Search in everything you have written"); find.QueryIcon = Icon("\uE721", 12); find.MaxWidth = 440; find.HorizontalAlignment = HorizontalAlignment.Stretch; find.VerticalAlignment = VerticalAlignment.Center; find.TextChanged += (s, e) => { if (e.Reason == AutoSuggestionBoxTextChangeReason.UserInput) find.ItemsSource = chat.Search(find.Text).ToList(); }; find.SuggestionChosen += (s, e) => { if (e.SelectedItem is Hit h) Found(h); }; find.QuerySubmitted += (s, e) => { var h = e.ChosenSuggestion as Hit ?? chat.Search(find.Text).FirstOrDefault(); if (h != null) Found(h); };
+        find.ItemTemplate = null; top.Children.Add(find.At(1)); root.Children.Add(top); SetTitleBar(top); top.SizeChanged += (s, e) => Grip(top); find.SizeChanged += (s, e) => Grip(top);
+
+        // ---- friends, channels, the call
+        mate = new Button { Width = 44, Height = 44, CornerRadius = new CornerRadius(9), Padding = new Thickness(0), Style = Sty("AccentButtonStyle"), FontSize = 17, FontWeight = FontWeights.Bold }; var plus = Press("\uE710", T("Add a friend"), AddFriend, 44, 44); plus.CornerRadius = new CornerRadius(9); ((FontIcon)plus.Content).Foreground = Green;
+        var rail = Col(9, mate, plus); rail.Pad(12, 6, 10); var cog2 = Bare("\uE713", T("Settings"), Settings, 44, 40); var railG = Rows(Star, Auto); railG.Children.Add(rail); railG.Children.Add(cog2.At(0, 1).Pad(12, 0, 10, 14)); railCog = cog2;
+        side = Rows(Auto, Star, Auto); side.Width = 252; side.Padding = new Thickness(0, 4, 10, 10); var head = Col(3, friendName, Row(8, dot, state)); head.Pad(12, 0, 0, 0); side.Children.Add(head);
+        for (int i = 0; i < 3; i++) { var g = Cols(Px(24), Star, Auto); g.Children.Add(Text("#", 15, true, Quiet)); g.Children.Add(Text(T(Rooms[i])).At(1)); news[i] = new() { Width = 8, Height = 8, Fill = Accent, Opacity = 0, OpacityTransition = new ScalarTransition(), VerticalAlignment = VerticalAlignment.Center }; g.Children.Add(news[i].At(2)); chans.Items.Add(new ListViewItem { Content = g, HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 38, Margin = new Thickness(0, 0, 0, 2) }); }
+        chans.SelectedIndex = 0; chans.SelectionChanged += (s, e) => { if (chans.SelectedIndex >= 0) Go(chans.SelectedIndex); };
+        var mid = Col(0, Text(T("Channels"), 12.5, true, Quiet).Pad(12, 18, 0, 6), chans, Text(T("Voice"), 12.5, true, Quiet).Pad(12, 18, 0, 6), call.Lounge); side.Children.Add(new ScrollViewer { Content = mid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.At(0, 1));
+        var meRow = Cols(Auto, Star, Auto); meRow.Children.Add(meFace); meRow.Children.Add(meName.At(1).Pad(11)); meRow.Children.Add(Bare("\uE713", T("Settings"), Settings).At(2));
+        side.Children.Add(new Border { CornerRadius = new CornerRadius(8), Background = B(0x0DFFFFFF), BorderBrush = B(0x12FFFFFF), BorderThickness = new Thickness(1), Padding = new Thickness(12), Child = Col(0, call.Card, meRow) }.At(0, 2));
+
+        // ---- the conversation
+        var lr = Row(6, Icon("\uE72E", 12), lockText); lockB = new Button { Content = lr, CornerRadius = new CornerRadius(14), Padding = new Thickness(11, 4, 13, 4), Background = B(0x184ADE80), BorderBrush = B(0x224ADE80), Foreground = B(0xFF93EFB4) }; lockB.Click += (s, e) => { if (friend != null) Number(); };
+        var headbar = Cols(Auto, Auto, Star, Auto); headbar.Height = 54; headbar.Padding = new Thickness(24, 0, 14, 0); headbar.BorderBrush = B(0x0FFFFFFF); headbar.BorderThickness = new Thickness(0, 0, 0, 1); headbar.Children.Add(roomName); headbar.Children.Add(lockB.At(1).Pad(14)); var folk = Bare("\uE716", T("People"), () => { }); headbar.Children.Add(folk.At(3));
+        var talk = Rows(Auto, Auto, Auto, Star); talk.Children.Add(headbar); talk.Children.Add(bar.At(0, 1)); talk.Children.Add(stage.At(0, 2)); talk.Children.Add(chat.All.At(0, 3));
+        // ---- who is here
+        people = new Border { Width = 208, Background = B(0x06FFFFFF), BorderBrush = B(0x12FFFFFF), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(14, 0, 10, 0), Child = Col(2, Text(T("People"), 12.5, true, Quiet).Pad(4, 18, 0, 8), Row(12, theirFace, Col(0, theirName, theirState)).Pad(0, 6, 0, 6), Row(12, myFace, Col(0, myName, Text(T("You"), 12.5, false, Quiet))).Pad(0, 6, 0, 6)) }; folk.Click += (s, e) => people.Visibility = people.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        var inner = Cols(Star, Auto); inner.Children.Add(talk); inner.Children.Add(people.At(1));
+        // ---- before there is a friend
+        begin = Word(T("Add a friend"), AddFriend, true); begin.HorizontalAlignment = HorizontalAlignment.Center; begin.MinWidth = 190; waitNote = Row(10, waitRing, Text(T("Waiting for your friend"), 14, true)); waitNote.HorizontalAlignment = HorizontalAlignment.Center; waitNote.Visibility = Visibility.Collapsed;
+        var words = Text(T("No server, no account, no ads, no previews. Only you and your friend can read what you write."), 14, false, Quiet); words.TextWrapping = TextWrapping.Wrap; words.MaxWidth = 420; words.TextAlignment = TextAlignment.Center; var big = Text(T("A private place for two"), 26, true); big.HorizontalAlignment = HorizontalAlignment.Center;
+        var hello = Col(12, new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "alcove.ico"))), Width = 112, Height = 112 }, big, words, begin.Pad(0, 10), waitNote.Pad(0, 6)); hello.VerticalAlignment = VerticalAlignment.Center; hello.HorizontalAlignment = HorizontalAlignment.Center; empty = new Grid { Visibility = Visibility.Collapsed }; empty.Children.Add(hello);
+        var sheet = new Border { CornerRadius = new CornerRadius(9, 0, 0, 0), Background = B(0x0BFFFFFF), BorderBrush = B(0x14FFFFFF), BorderThickness = new Thickness(1, 1, 0, 0), Child = new Grid { Children = { inner, empty } } };
+        body = Cols(Auto, Auto, Star); body.Children.Add(railG); body.Children.Add(side.At(1)); body.Children.Add(sheet.At(2)); root.Children.Add(body.At(0, 1)); talkPart = inner; Content = root;
+
+        root.KeyDown += (s, e) => { bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down); if (ctrl && e.Key == VirtualKey.F) { find.Focus(FocusState.Keyboard); e.Handled = true; } else if (ctrl && e.Key == VirtualKey.Q) { leaving = true; Close(); } else if (e.Key == VirtualKey.Escape && call.Wide) call.Full(false); else if (e.Key == VirtualKey.F11 && call.Watching) call.Full(!call.Wide); };
+        Activated += (s, e) => { active = e.WindowActivationState != WindowActivationState.Deactivated; waitRing.IsActive = waiting != null && active; };
+        AppWindow.Closing += (s, e) => { if (!leaving && (friend != null || waiting != null) && !Has("quit-with-the-window")) { e.Cancel = true; Rest(); } }; Closed += (s, e) => { Keep(); call.Quit(); Engine.Stop(); tray?.Dispose(); Environment.Exit(0); };
+        stage.Children.Add(call.Stage); Whole(); Engine.Heard += (e, d) => DispatcherQueue.TryEnqueue(() => { try { Hear(e, d); } catch (Exception x) { Wrong(x.Message); } }); Engine.Start(App.Home); tray = App.Own ? null : new Tray(this); chat.Fill();
+        if (Environment.GetEnvironmentVariable("ALCOVE_FILM") is string film) Film.Run(this, film);
+    }
+    readonly Button railCog; readonly Grid talkPart; internal bool active = true; bool leaving; readonly Tray tray;
+    internal string Me_ => me == "" ? T("You") : me; internal string Friend_ => string.IsNullOrEmpty(friend) ? T("Friend") : friend; internal bool Online => online; internal int At_ => at;
+    static string F(string n) => Path.Combine(App.Home, n); internal static bool Has(string n) => File.Exists(F(n)); internal static void Set(string n, bool on) { if (on) File.WriteAllText(F(n), ""); else File.Delete(F(n)); }
+
+    void Place() { try { var v = File.ReadAllText(F("window")).Split(' ').Select(int.Parse).ToArray(); AppWindow.Resize(new(Math.Clamp(v[0], 760, 16000), Math.Clamp(v[1], 520, 16000))); if (v[2] == 1) ((OverlappedPresenter)AppWindow.Presenter).Maximize(); } catch { AppWindow.Resize(new(1320, 860)); } }
+    void Keep() { try { bool max = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized }; var z = AppWindow.Size; if (!max || !Has("window")) File.WriteAllText(F("window"), $"{z.Width} {z.Height} {(max ? 1 : 0)}"); else { var o = File.ReadAllText(F("window")).Split(' '); File.WriteAllText(F("window"), $"{o[0]} {o[1]} 1"); } } catch { } }
+    /// <summary>The search box in the title bar can be clicked; the rest of the bar moves the window.</summary>
+    void Grip(FrameworkElement top) { try { double k = root.XamlRoot?.RasterizationScale ?? 1; var p = find.TransformToVisual(null).TransformPoint(new()); var src = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id); src.SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, new[] { new Windows.Graphics.RectInt32((int)(p.X * k), (int)(p.Y * k), (int)(find.ActualWidth * k), (int)(find.ActualHeight * k)) }); } catch { } }
+    internal void Front() { AppWindow.Show(); if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore(); Activate(); }
+    /// <summary>Closed, but still here: no microphone, no stream, only the line to the friend.</summary>
+    void Rest() { if (call.Inside) call.Leave(); Keep(); AppWindow.Hide(); if (!Has("told-about-staying")) { Set("told-about-staying", true); tray?.Say(T("Alcove is still here"), T("Messages arrive although the window is closed. Ctrl+Q quits completely, and you can change it in the settings")); } }
+    internal void QuitAll() { leaving = true; Close(); if (!AppWindow.IsVisible) { Keep(); call.Quit(); Engine.Stop(); tray?.Dispose(); Environment.Exit(0); } }
+    internal void Wrong(string e) { bar.Title = T("Something is wrong"); bar.Message = T(e); bar.IsOpen = true; }
+    internal string WrongNow => bar.IsOpen ? bar.Message : "";
+    /// <summary>The notification says who, never what: it may show on a locked screen.</summary>
+    internal void Notify(string what) => tray?.Say(Friend_, T(what));
+    void Found(Hit h) { find.Text = ""; find.ItemsSource = null; if (h.Room != at) chans.SelectedIndex = h.Room; DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => chat.To(h.Id)); }
+
+    internal void Go(int r) { if (chans.SelectedIndex != r) { chans.SelectedIndex = r; return; } at = r; news[r].Opacity = 0; roomName.Text = "# " + T(Rooms[r]); chat.Go(r); }
+    void Look(string s, bool seeking) { state.Text = T(s); dot.Fill = seeking ? Amber : Green; }
+    /// <summary>Everything that depends on who the two of you are.</summary>
+    void Whole()
+    {
+        bool has = friend != null; friendName.Text = has ? Friend_ : "Alcove"; mate.Content = Friend_[..1].ToUpper(); mate.Visibility = side.Visibility = talkPart.Visibility = has ? Visibility.Visible : Visibility.Collapsed; empty.Visibility = has ? Visibility.Collapsed : Visibility.Visible; find.Visibility = mate.Visibility; railCog.Visibility = empty.Visibility;
+        meName.Text = myName.Text = Me_; meFace.Name_ = myFace.Name_ = Me_; theirName.Text = Friend_; theirFace.Name_ = Friend_; call.Names(); lockText.Text = T(compared ? "Encrypted" : "Compare the number"); lockB.Background = B(compared ? 0x184ADE80u : 0x22F0B64Au); lockB.Foreground = B(compared ? 0xFF93EFB4u : 0xFFF6CE84u); Tip(lockB, T(compared ? "Only the two of you can read this" : "Encrypted. Compare the number once to be sure that nobody sits in between"));
+        if (has) waiting = null; waitNote.Visibility = waiting != null ? Visibility.Visible : Visibility.Collapsed; waitRing.IsActive = waiting != null && active; begin.Content = T(waiting switch { null => "Add a friend", true => "Show the code", _ => "Show" }); roomName.Text = "# " + T(Rooms[at]);
+        chat.Names();
+    }
+    void Color_(int i) { i = Math.Clamp(i, 0, 4); var c = C(Colors_[i].Item2); Accent.Color = c; var r = Application.Current.Resources; foreach (var k in new[] { "SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight2", "SystemAccentColorLight3", "SystemAccentColorDark1", "SystemAccentColorDark2", "SystemAccentColorDark3" }) r[k] = c; foreach (var k in new[] { "AccentFillColorDefaultBrush", "AccentFillColorSecondaryBrush", "AccentFillColorTertiaryBrush", "AccentTextFillColorPrimaryBrush" }) if (r.TryGetValue(k, out var b) && b is SolidColorBrush s) s.Color = c; root.RequestedTheme = ElementTheme.Light; root.RequestedTheme = ElementTheme.Dark; }
+
+    // ---------------- what the engine has to tell
+    static string S(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    void Hear(JsonElement e, byte[] data)
+    {
+        switch (S(e, "is"))
+        {
+            case "ready":
+                { me = S(e, "name") ?? ""; keyring = e.GetProperty("keyring").GetBoolean(); var f = e.GetProperty("friend"); if (f.ValueKind == JsonValueKind.Object) { friend = S(f, "name"); number = S(f, "number"); compared = f.GetProperty("compared").GetBoolean(); Look("Looking", true); } var c = e.GetProperty("code"); if (c.ValueKind == JsonValueKind.Object) { waiting = c.GetProperty("made").GetBoolean(); code = waiting == true ? S(c, "text") : ""; } Color_(e.GetProperty("color").GetInt32()); chat.Delivered(e.GetProperty("delivered").GetInt64()); Whole(); chat.Start(e.GetProperty("msgs").EnumerateArray().Select(Msg.Read).ToList()); ready = true; break; }
+            case "broken": Wrong(S(e, "text")); break;
+            case "code": waiting = true; code = S(e, "text"); Whole(); if (sheet != null) MeetPage("code"); break;
+            case "dot": { var s = S(e, "step"); if (s != "connected") Look(s switch { "starting" => "Starting", "blind" => "Looking (is the internet on?)", "knocking" => "Connecting", _ => "Looking" }, true); if (step != null) step.Text = s == "knocking" ? T("Found! Connecting") : T("Waiting for your friend"); break; }
+            case "away": online = false; call.Away(); if (friend != null) { Look("Looking", true); theirState.Text = T("Not here"); } break;
+            case "friend": { bool fresh = friend == null; friend = S(e, "name"); number = S(e, "number"); compared = e.GetProperty("compared").GetBoolean(); online = true; Whole(); call.Draw(); Look("Connected", false); theirState.Text = T("Here"); if (fresh) Number(); break; }
+            case "changed": { var m = e.GetProperty("msg"); var x = m.ValueKind == JsonValueKind.Object ? Msg.Read(m) : null; int? r = chat.Changed(S(e, "what"), S(e, "id"), S(e, "emoji"), x); if (r is int i) news[i].Opacity = 1; if (S(e, "what") == "new" && x is { Mine: false }) { chat.Types(false); if (!active) { Notify("New message"); call.Blip("message"); } } break; }
+            case "delivered": chat.Delivered(e.GetProperty("n").GetInt64()); break;
+            case "typing": chat.Types(e.GetProperty("on").GetBoolean()); break;
+            case "seen": seen = S(e, "text"); if (seenText != null) seenText.Text = seen ?? "–"; break;
+            case "file": chat.File_(S(e, "hash"), data ?? Array.Empty<byte>()); break;
+            case "toobig": chat.TooBig(); break;
+            default: call.Hear(S(e, "is"), e); break;
+        }
+    }
+    internal bool ready; string seen; TextBlock seenText, step;
+
+    // ---------------- sheets
+    ContentDialog sheet; Grid pages; TextBox nameBox, paste; TextBlock wrongCode;
+    async void Open(ContentDialog d) { if (sheet != null) { sheet.Hide(); await System.Threading.Tasks.Task.Delay(120); } sheet = d; d.XamlRoot = root.XamlRoot; d.RequestedTheme = ElementTheme.Dark; try { await d.ShowAsync(); } catch { } if (sheet == d) { sheet = null; step = null; seenText = null; call.Trial(false); } }
+    internal void Shut() => sheet?.Hide();
+    void AddFriend() { pages = new Grid { Width = 420 }; var d = new ContentDialog { Title = T("Add a friend"), Content = pages, CloseButtonText = T("Close") }; MeetPage(friend != null ? "full" : waiting != null ? "code" : "start"); Open(d); }
+    TextBlock Para(string s) { var t = Text(T(s), 14, false, Quiet); t.TextWrapping = TextWrapping.Wrap; return t; }
+    bool Named() { var n = nameBox.Text.Trim(); if (n == "") { nameBox.Focus(FocusState.Keyboard); return false; } Rename(n); return true; }
+    void MeetPage(string p)
+    {
+        if (pages == null) return; pages.Children.Clear(); StackPanel c = null;
+        if (p == "start") { nameBox = new TextBox { PlaceholderText = T("Your name"), Text = me, MaxLength = 32 }; var g = Cols(Star, Px(10), Star); g.Children.Add(Word(T("Make a code"), () => { if (Named()) Engine.Do("invite"); }, true)); g.Children.Add(Word(T("I have a code"), () => { if (Named()) MeetPage("paste"); }).At(2)); c = Col(14, Para("What should your friend call you?"), nameBox, Para("One of you makes a code and sends it to the other. You only need it once."), g); }
+        if (p == "paste") { paste = new TextBox { PlaceholderText = "alcove-…" }; wrongCode = Text("", 13, false, B(0xFFFF9AA2)); wrongCode.TextWrapping = TextWrapping.Wrap; paste.KeyDown += (s, e) => { if (e.Key == VirtualKey.Enter) Join(); }; c = Col(14, Para("Paste the code you got"), paste, wrongCode, Word(T("Connect"), Join, true)); }
+        if (p == "code")
+        {
+            step = Text(T("Waiting for your friend"), 14, true); var w = Cols(Auto, Star, Auto); w.Children.Add(new ProgressRing { Width = 20, Height = 20, IsActive = true }); w.Children.Add(step.At(1).Pad(12)); w.Children.Add(new Button { Content = T("Cancel the code") }.At(2)); ((Button)w.Children[2]).Click += (s, e) => { waiting = null; code = ""; Engine.Do("stop"); Whole(); MeetPage("start"); }; c = Col(16);
+            if (code != "") { var k = Text(code, 15); k.FontFamily = new FontFamily("Cascadia Mono, Consolas"); k.TextWrapping = TextWrapping.WrapWholeWords; k.IsTextSelectionEnabled = true; var g = Cols(Star, Auto); g.Children.Add(k); Button cp = null; cp = Press("\uE8C8", T("Copy"), async () => { var q = new Windows.ApplicationModel.DataTransfer.DataPackage(); q.SetText(code); Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(q); ((FontIcon)cp.Content).Glyph = "\uE73E"; await System.Threading.Tasks.Task.Delay(1400); ((FontIcon)cp.Content).Glyph = "\uE8C8"; }); g.Children.Add(cp.At(1).Pad(10)); c.Children.Add(new Border { Child = g, Padding = new Thickness(14), CornerRadius = new CornerRadius(7), Background = B(0x14FFFFFF) }); c.Children.Add(Para("Send the code to your friend, and only to your friend. The code works until you have found each other, also if you close Alcove in between.")); }
+            else c.Children.Add(Para("Looking for the one who made the code. Your friend has to have Alcove open too.")); c.Children.Add(w);
+        }
+        if (p == "full") c = Col(14, Para("Alcove is made for two. Remove your friend in the settings if you want to add somebody else."));
+        pages.Children.Add(c); c.Loaded += (s, e) => { Arrive(c, 10, 1); if (p == "paste") paste.Focus(FocusState.Programmatic); };
+    }
+    internal void Join() { var s = paste.Text.Trim(); if (!Engine.IsCode(s)) { wrongCode.Text = T("That is not a whole code. Copy all of it and try again."); return; } JoinWith(s); }
+    internal void JoinWith(string s) { Engine.Do("join", ("text", s)); waiting = false; code = ""; Whole(); MeetPage("code"); }
+    internal void Rename(string n) { n = n.Trim(); if (n == "" || n == me) return; me = n; Engine.Do("name", ("text", n)); Whole(); }
+    void Number()
+    {
+        var n = Text(number, 26, true); n.HorizontalAlignment = HorizontalAlignment.Center; n.FontFamily = new FontFamily("Cascadia Mono, Consolas"); var about = Text(T("Read it out to {}, for example in a call. It has to be the same on both sides.", Friend_), 14, false, Quiet); about.TextWrapping = TextWrapping.Wrap;
+        var d = new ContentDialog { Title = T("Compare this number"), PrimaryButtonText = T("It is the same"), CloseButtonText = T("Later"), DefaultButton = ContentDialogButton.Primary, Content = Col(16, new Border { Child = n, Padding = new Thickness(18), CornerRadius = new CornerRadius(8), Background = B(0x14FFFFFF) }, about, Para("If it is different, somebody sits in between. Remove the friend and start again.")) }; d.PrimaryButtonClick += (s, e) => { compared = true; Engine.Do("compared", ("on", true)); Whole(); }; Open(d);
+    }
+    internal void Same() { compared = true; Engine.Do("compared", ("on", true)); Whole(); Shut(); }
+
+    Border Choice(string title, string sub, FrameworkElement right) { var g = Cols(Star, Auto); var s = Text(sub, 12.5, false, Quiet); s.TextWrapping = TextWrapping.Wrap; g.Children.Add(sub == "" ? Text(title) : Col(2, Text(title), s)); right.VerticalAlignment = VerticalAlignment.Center; g.Children.Add(right.At(1).Pad(16)); return new Border { Child = g, Padding = new Thickness(16, 12, 14, 12), CornerRadius = new CornerRadius(7), Background = B(0x0DFFFFFF), BorderBrush = B(0x10FFFFFF), BorderThickness = new Thickness(1) }; }
+    static ToggleSwitch Switch(bool on, Action<bool> f) { var t = new ToggleSwitch { IsOn = on, OnContent = "", OffContent = "", MinWidth = 0, Width = 44 }; t.Toggled += (s, e) => f(t.IsOn); return t; }
+    internal void Settings()
+    {
+        var c = Col(6); void Part(string s) => c.Children.Add(Text(T(s), 13, true, Quiet).Pad(4, 14, 0, 4)); void Add(string a, string b, FrameworkElement r) => c.Children.Add(Choice(T(a), b == "" ? "" : T(b), r));
+        Part("You"); var n = new TextBox { Text = me, MaxLength = 32, Width = 190 }; n.LostFocus += (s, e) => Rename(n.Text); n.KeyDown += (s, e) => { if (e.Key == VirtualKey.Enter) Rename(n.Text); }; Add("Your name", "What your friend sees", n);
+        var cs = Row(8); for (int i = 0; i < Colors_.Length; i++) { int k = i; var b = new Button { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Padding = new Thickness(0), Background = B(Colors_[i].Item2) }; Tip(b, T(Colors_[i].Item1)); b.Click += (s, e) => { Color_(k); Engine.Do("color", ("n", k)); }; cs.Children.Add(b); } Add("Colour", "For buttons and what is chosen", cs);
+        Part("Sound"); var (mics, outs) = (call.Devices(true), call.Devices(false)); ComboBox Dev(bool mic, List<(string Id, string Name)> l) { var b = new ComboBox { Width = 230 }; b.Items.Add(T("Same as the system")); foreach (var x in l) b.Items.Add(x.Name); b.SelectedIndex = l.FindIndex(x => x.Id == call.Chosen(mic)) + 1; b.SelectionChanged += (s, e) => call.Choose(mic, b.SelectedIndex <= 0 ? "" : l[b.SelectedIndex - 1].Id); return b; }
+        Add("Microphone", "What your friend hears you through", Dev(true, mics)); Add("Speakers", "Where you hear your friend", Dev(false, outs)); var level = new ProgressBar { Width = 110, Maximum = 1, Opacity = 0, OpacityTransition = new ScalarTransition() }; call.Level = level; var tr = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Try") }; tr.Click += (s, e) => { bool on = tr.IsChecked == true; if (on && call.Inside) { tr.IsChecked = false; return; } call.Trial(on); tr.Content = T(on ? "Stop" : "Try"); level.Opacity = on ? 1 : 0; }; Add("Hear yourself", "Say something, and you hear it a second later. Nobody else does", Row(10, level, tr));
+        Add("Clean up the microphone", "Takes away noise and echo. Turn it off if your voice sounds strange", Switch(!Has("microphone-as-it-is"), on => { Set("microphone-as-it-is", !on); call.Renew(); })); Add("Small sounds", "When your friend comes, goes or writes", Switch(!Has("no-small-sounds"), on => Set("no-small-sounds", !on)));
+        Part("Alcove"); Add("Stay when the window is closed", "So that messages arrive. A call always ends when you close the window", Switch(!Has("quit-with-the-window"), on => Set("quit-with-the-window", !on))); Add("Start with the computer", "Without opening the window", Switch(Tray.Autostart, on => Tray.Autostart = on)); var q = new Button { Content = T("Quit") }; q.Click += (s, e) => QuitAll(); Add("Quit Alcove", "Completely. You can also press Ctrl+Q", q);
+        Part("Privacy"); seenText = Text(seen ?? "–"); seenText.IsTextSelectionEnabled = true; Add("Your address", "This is what your friend can see. Turn on a VPN first if you want to hide it", seenText); FontIcon Yes() => Icon("\uE73E", 14, Green); Add("Your history", keyring ? "Encrypted. The key is in your system's keyring" : "Encrypted, but the key lies in a file, as there is no keyring here", Yes()); Add("Links", "Always only text. No previews, and nothing is contacted until you click", Yes());
+        if (friend != null) { var r = new Button { Content = T("Remove"), Foreground = B(0xFFFF9AA2) }; bool sure = false; r.Click += (s, e) => { if (!sure) { sure = true; r.Content = T("Really? The whole conversation is deleted"); return; } Forget(); }; Add("Remove the friend", "Deletes the friend and the whole conversation on this computer", r); }
+        Open(new ContentDialog { Title = T("Settings"), CloseButtonText = T("Close"), Content = new ScrollViewer { Content = c.Pad(0, 0, 14), Width = 520, MaxHeight = 560 } });
+    }
+    internal void Forget() { if (call.Inside) call.Leave(); Engine.Do("forget"); friend = null; online = false; chat.Start(new()); Shut(); Whole(); }
+    internal string Get(string what) => what switch { "code" => code, "number" => number, "online" => online ? "true" : "false", "friend" => friend ?? "", "state" => state.Text + " | " + (seen ?? "-") + " | " + WrongNow, _ => "" };
+}

@@ -12,11 +12,13 @@ pub struct Wire { inner: Arc<dyn AsyncUdpSocket>, raw: UdpSocket, asked: Mutex<H
 pub type Mark = [u8; 17];
 pub fn mark(secret: &crate::keys::Secret) -> Mark { let mut m = [0; 17]; m[1..].copy_from_slice(&blake3::derive_key("alcove 2026 it is me knocking", secret)[..16]); m }
 
+/// One socket for both kinds of addresses. Linux gives that by itself, Windows has to be asked.
+fn both(port: u16) -> io::Result<UdpSocket> { let s = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?; s.set_only_v6(false)?; s.bind(&SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), port).into())?; Ok(s.into()) }
 fn plain(a: SocketAddr) -> SocketAddr { SocketAddr::new(a.ip().to_canonical(), a.port()) }
 
 impl Wire {
     pub fn open(port: u16) -> Result<Arc<Self>> {
-        let raw = UdpSocket::bind(("::", port)).or_else(|_| UdpSocket::bind(("0.0.0.0", port)))?; raw.set_nonblocking(true)?; let six = raw.local_addr()?.is_ipv6();
+        let raw = both(port).or_else(|_| UdpSocket::bind(("0.0.0.0", port)))?; raw.set_nonblocking(true)?; let six = raw.local_addr()?.is_ipv6();
         let (heard, ear) = mpsc::unbounded_channel(); let (knocked, knocks) = mpsc::unbounded_channel(); Ok(Arc::new(Wire { inner: TokioRuntime.wrap_udp_socket(raw.try_clone()?)?, raw, asked: Default::default(), heard, ear: ear.into(), six, marks: Default::default(), knocked, knocks: knocks.into(), door: Default::default(), waker: Default::default() }))
     }
     pub fn port(&self) -> u16 { self.raw.local_addr().map_or(0, |a| a.port()) }
@@ -27,7 +29,7 @@ impl Wire {
     /// Where the two meet, that door becomes the way to them. 256 doors and 2500 knocks miss about once in twenty thousand.
     pub async fn many_doors(self: Arc<Self>, to: Vec<SocketAddr>, m: Vec<Mark>) {
         let (hit, mut hits) = mpsc::channel::<(Arc<tokio::net::UdpSocket>, SocketAddr)>(4); let mut doors = vec![]; let mut ears = tokio::task::JoinSet::new();
-        for _ in 0..256 { let Ok(s) = UdpSocket::bind(if self.six { "[::]:0" } else { "0.0.0.0:0" }) else { break }; if s.set_nonblocking(true).is_err() { break } let Ok(s) = tokio::net::UdpSocket::from_std(s) else { break }; let s = Arc::new(s); doors.push(s.clone()); let (hit, m) = (hit.clone(), m.clone()); ears.spawn(async move { let mut b = [0; 64]; while let Ok((n, from)) = s.recv_from(&mut b).await { if m.iter().any(|m| b[..n] == *m) { let _ = hit.send((s.clone(), from)).await; return } } }); }
+        for _ in 0..256 { let Ok(s) = (if self.six { both(0) } else { UdpSocket::bind("0.0.0.0:0") }) else { break }; if s.set_nonblocking(true).is_err() { break } let Ok(s) = tokio::net::UdpSocket::from_std(s) else { break }; let s = Arc::new(s); doors.push(s.clone()); let (hit, m) = (hit.clone(), m.clone()); ears.spawn(async move { let mut b = [0; 64]; loop { let (n, from) = match s.recv_from(&mut b).await { Ok(x) => x, Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue, Err(_) => return }; if m.iter().any(|m| b[..n] == *m) { let _ = hit.send((s.clone(), from)).await; return } } }); }
         let knock = async { for _ in 0..12 { for s in &doors { for a in &to { for m in &m { let _ = s.try_send_to(m, self.as_ours(*a)); } } tokio::time::sleep(Duration::from_micros(700)).await } tokio::time::sleep(Duration::from_millis(1500)).await } };
         tokio::select! { _ = knock => {}, Some((s, from)) = hits.recv() => {
             drop(ears); for _ in 0..3 { for m in &m { let _ = s.send_to(m, from).await; } } let Some(copy) = again(&s) else { return }; let Ok(q) = TokioRuntime.wrap_udp_socket(copy) else { return }; *self.door.lock().unwrap() = Some((from, q)); if let Some(w) = self.waker.lock().unwrap().take() { w.wake() }
@@ -57,7 +59,8 @@ impl Wire {
     }
 }
 
-fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::fd::AsFd; s.as_fd().try_clone_to_owned().ok().map(UdpSocket::from) }
+#[cfg(windows)] fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::windows::io::AsSocket; s.as_socket().try_clone_to_owned().ok().map(UdpSocket::from) }
+#[cfg(unix)] fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::fd::AsFd; s.as_fd().try_clone_to_owned().ok().map(UdpSocket::from) }
 /// `2:ip6:` and six bytes: "this is how I see you".
 fn how_they_see_us(b: &[u8]) -> Option<SocketAddr> { let i = b.windows(6).position(|w| w == b"2:ip6:")? + 6; let v: [u8; 6] = b.get(i..i + 6)?.try_into().ok()?; let ip = Ipv4Addr::new(v[0], v[1], v[2], v[3]); let p = u16::from_be_bytes([v[4], v[5]]); (p != 0 && !ip.is_unspecified()).then(|| SocketAddr::new(ip.into(), p)) }
 
