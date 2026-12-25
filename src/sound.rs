@@ -10,8 +10,11 @@ const VOICE: u8 = 1; const MUSIC: u8 = 2; const SHOW: u8 = 3;
 struct Sew { seq: u16, first: Option<u32>, base: u32, last: Instant }
 impl Sew { fn on(&mut self, p: &mut [u8]) { if p.len() < 12 { return } let ts = u32::from_be_bytes([p[4], p[5], p[6], p[7]]); if self.first.is_none() { self.base = self.base.wrapping_add((self.last.elapsed().as_secs_f64() * 48000.0) as u32 + 960); self.last = Instant::now(); self.first = Some(ts); } self.seq = self.seq.wrapping_add(1); p[2..4].copy_from_slice(&self.seq.to_be_bytes()); let now = self.base.wrapping_add(ts.wrapping_sub(self.first.unwrap())); p[4..8].copy_from_slice(&now.to_be_bytes()); p[8..12].copy_from_slice(&0xA1C0u32.to_be_bytes()) } }
 
-struct Line { pipe: gst::Pipeline, _watch: gst::bus::BusWatchGuard }
-impl Drop for Line { fn drop(&mut self) { let _ = self.pipe.set_state(gst::State::Null); } }
+/// `far`: it takes its sound from another app by way of PipeWire. When that app has just gone, PipeWire can need half a minute to let go,
+/// so the window does not wait for it.
+struct Line { pipe: gst::Pipeline, _watch: gst::bus::BusWatchGuard, far: bool }
+impl Drop for Line { fn drop(&mut self) { if self.far { over(&self.pipe) } else { let _ = self.pipe.set_state(gst::State::Null); } } }
+pub fn over(e: &impl IsA<gst::Element>) { e.call_async(|e| { let _ = e.set_state(gst::State::Null); }) }
 type Heard = Rc<dyn Fn(Event)>;
 #[derive(Debug, Clone)]
 pub enum Event { Mine(f64), Theirs(Public, f64), Music(f64), Show(f64), Ended, Unplayable, Wrong(String) }
@@ -28,7 +31,7 @@ fn way_in(pipe: &gst::Pipeline, who: &Public, kind: u8, volume: f64) -> Option<g
     let _ = b.set_property("name", format!("from-{kind}-{}", hex(who))); let src = b.by_name("in").and_downcast::<gst_app::AppSrc>()?; let mix = pipe.by_name("mix")?; pipe.add(&b).ok()?; b.link(&mix).ok()?; b.sync_state_with_parent().ok()?; Some(src)
 }
 /// Takes one part out of a mix that goes on without it.
-fn gone(pipe: &gst::Pipeline, mix: &gst::Element, name: &str) { if let Some(b) = pipe.by_name(name) { if let Some(p) = b.static_pad("src") && let Some(q) = p.peer() { let _ = p.unlink(&q); mix.release_request_pad(&q); } let _ = b.set_state(gst::State::Null); let _ = pipe.remove(&b); } }
+fn gone(pipe: &gst::Pipeline, mix: &gst::Element, name: &str) { if let Some(b) = pipe.by_name(name) { if let Some(p) = b.static_pad("src") && let Some(q) = p.peer() { let _ = p.unlink(&q); mix.release_request_pad(&q); } let _ = pipe.remove(&b); over(&b) } }
 pub struct Sound { air: Air, call: RefCell<Option<Line>>, song: RefCell<Option<Line>>, muted: Arc<AtomicBool>, sew: [Arc<Mutex<Sew>>; 2], show: RefCell<Option<Shared>>, tell: Heard, pub mic: RefCell<String>, pub out: RefCell<String>, trial: RefCell<Option<Line>>, loud: Arc<Mutex<Loud>>, ways: Ways, pub clean: Cell<bool>, folder: PathBuf }
 #[derive(Clone, Debug, PartialEq)]
 pub struct App { pub name: String, pub what: String, serial: String }
@@ -49,7 +52,7 @@ impl Sound {
         let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { match m.view() {
             gst::MessageView::Element(e) => if let Some(s) = e.structure().filter(|s| s.name() == "level") && let Ok(a) = s.get::<glib::ValueArray>("rms") { let db = a.iter().filter_map(|v| v.get::<f64>().ok()).fold(-200.0, f64::max); match e.src().map(|s| s.name().to_string()).as_deref() { Some("mylevel") => tell(Event::Mine(loud(db))),  Some("musiclevel") => tell(Event::Music(loud(db))), Some("showlevel") => tell(Event::Show(loud(db))), Some(n) => if let Some(w) = n.strip_prefix("v-").and_then(unhex) { tell(Event::Theirs(w, loud(db))) }, _ => {} } },
             gst::MessageView::Eos(_) if music => tell(Event::Ended), gst::MessageView::Error(e) => tell(if file { Event::Unplayable } else if music { Event::Ended } else { Event::Wrong(e.error().to_string()) }), _ => {} } glib::ControlFlow::Continue }).map_err(|e| e.to_string())?;
-        Ok(Line { pipe, _watch: watch })
+        Ok(Line { pipe, _watch: watch, far: s.starts_with("pipewiresrc") })
     }
     fn outlet(&self, l: &Line, kind: u8) { let (air, muted, sew) = (self.air.clone(), self.muted.clone(), self.sew[(kind == SHOW) as usize].clone()); if let Some(o) = l.pipe.by_name("out").and_downcast::<gst_app::AppSink>() { o.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |s| { let x = s.pull_sample().map_err(|_| gst::FlowError::Eos)?; if kind == VOICE && muted.load(Ordering::Relaxed) { return Ok(gst::FlowSuccess::Ok) } if let Some(m) = x.buffer().and_then(|b| b.map_readable().ok()) { let mut p = Vec::with_capacity(m.len() + 1); p.push(kind); p.extend_from_slice(&m); if kind != VOICE { sew.lock().unwrap().on(&mut p[1..]) } air.send(p) } Ok(gst::FlowSuccess::Ok) }).build()) } }
 
@@ -110,7 +113,7 @@ impl Sound {
         // an app that stops only takes its own part with it
         let mix = pipe.by_name("mix").ok_or("no mixer")?; 
         let (pw, mw) = (pipe.downgrade(), mix.downgrade()); let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { if let gst::MessageView::Error(e) = m.view() { let mut o = e.src().cloned(); while let Some(x) = o { if x.name().starts_with("app-") { if let (Some(p), Some(m)) = (pw.upgrade(), mw.upgrade()) { gone(&p, &m, &x.name()) } break } o = x.parent() } } glib::ControlFlow::Continue }).map_err(|e| e.to_string())?;
-        let l = Line { pipe, _watch: watch };
+        let l = Line { pipe, _watch: watch, far: true };
         self.sew[1].lock().unwrap().first = None; self.outlet(&l, SHOW); l.pipe.set_state(gst::State::Playing).map_err(|_| "no sound".to_string())?; let (tx, rx) = async_channel::unbounded(); let child = listen_for_apps(tx)?; let (pw, mw) = (l.pipe.downgrade(), mix.downgrade());
         glib::spawn_future_local(async move { while let Ok((on, a)) = rx.recv().await { let (Some(pipe), Some(mix)) = (pw.upgrade(), mw.upgrade()) else { return }; let name = format!("app-{}", a.serial); if !on { gone(&pipe, &mix, &name); continue } if only.as_ref().is_some_and(|o| *o != a.name) || pipe.by_name(&name).is_some() { continue }
             let s = format!("pipewiresrc target-object=\"{}\" do-timestamp=true client-name=Alcove stream-properties=\"props,node.dont-reconnect=true,node.dont-fallback=true,node.dont-move=true,media.role=Music\" ! queue ! audioconvert ! audioresample ! capsfilter caps=audio/x-raw,rate=48000,channels=2", a.serial);

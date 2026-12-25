@@ -16,7 +16,7 @@ class Call
 {
     readonly Main win; public readonly StackPanel Lounge = new(), Card = new() { Visibility = Visibility.Collapsed }; public readonly Stage Show;
     readonly Button join; readonly Grid mine; readonly StackPanel voices = new(); readonly Face myFace = new(26, Kit.Me); readonly TextBlock myName = Text(""), under = Text("", 12.5, false, Quiet), songText = Text("", 13, true); readonly Button mic, ears, board, music, cast, songStop; readonly Slider songVolume; readonly StackPanel song;
-    bool muted, deaf; string playing; public bool Inside { get; private set; } public bool Wide => Show.Wide; public bool Watching => Show.Watching != null; public ProgressBar Level; bool trial;
+    bool muted, deaf, program; string playing; DateTime broke; public bool Inside { get; private set; } public bool Wide => Show.Wide; public bool Watching => Show.Watching != null; public ProgressBar Level; bool trial;
     public Call(Main w)
     {
         win = w; Show = new Stage(w, this); join = new Button { Style = Sty("SubtleButtonStyle"), Content = Row(12, Icon("\uE767", 16), Text(T("Lounge"))), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 38, Padding = new Thickness(13, 0, 13, 0) }; Tip(join, T("Join")); join.Click += (s, e) => { if (!Inside) Join(); };
@@ -26,7 +26,11 @@ class Call
         var ctl = Cols(Star, Star, Star, Star, Star); ctl.ColumnSpacing = 5; int i = 0; foreach (var b in new[] { mic, ears, cast, board, music }) { b.Width = double.NaN; b.HorizontalAlignment = HorizontalAlignment.Stretch; ctl.Children.Add(b.At(i++)); }
         songStop = Bare("\uE71A", T("Stop"), () => { StopPlaying(); SayCall(); }, 30, 28); var sg = Cols(Auto, Star, Auto); sg.Children.Add(Icon("\uE8D6", 13, Quiet)); sg.Children.Add(songText.At(1).Pad(9)); sg.Children.Add(songStop.At(2)); songVolume = new Slider { Minimum = 0, Maximum = 150, Value = 70 }; songVolume.ValueChanged += (s, e) => Engine.Do("volume", ("which", "music"), ("v", e.NewValue / 100)); song = Col(0, sg, songVolume); song.Visibility = Visibility.Collapsed;
         Card.Children.Add(Col(12, top, ctl, Show.MineRow, song, new Border { Height = 1, Background = B(0x12FFFFFF) }).Pad(0, 0, 0, 11));
-        Sound.Ended += () => win.DispatcherQueue.TryEnqueue(() => { playing = null; SayCall(); }); Sound.Broken += () => win.DispatcherQueue.TryEnqueue(() => { if (Inside) { Leave(); win.Wrong("The microphone or the speakers cannot be opened"); } });
+        Sound.Ended += () => win.DispatcherQueue.TryEnqueue(() => { playing = null; SayCall(); }); Sound.Broken += () => win.DispatcherQueue.TryEnqueue(() =>
+        {
+            // a headset was pulled out: the call goes on with what the computer has left
+            if (Inside && DateTime.UtcNow - broke > TimeSpan.FromSeconds(5)) { broke = DateTime.UtcNow; Renew(); return; } bool was = trial; trial = false; if (Inside) Leave(); else if (was) { _ = Sound.TrialOff(); win.Shut(); } else return; win.Wrong("The microphone or the speakers cannot be opened");
+        });
     }
     public void Names() { myName.Text = win.Me_; myFace.Name_ = win.Me_; }
     public void Add(Mate m) => voices.Children.Add(m.Talker); public void Clear() => voices.Children.Clear();
@@ -48,7 +52,7 @@ class Call
     /// <summary>What we listen to together ends, whatever it was.</summary>
     void StopPlaying() { Sound.StopSong(); Engine.Do("hearstop"); playing = null; }
     /// <summary>Other devices or settings in the middle of a call.</summary>
-    public async void Renew() { if (!Inside) return; if (!await Sound.Start(Chosen(true), Chosen(false), Clean)) { Leave(); win.Wrong("The microphone or the speakers cannot be opened"); return; } Engine.Do("mute", ("on", muted)); if (playing != null) { playing = null; SayCall(); } }
+    public async void Renew() { if (!Inside) return; if (!await Sound.Start(Chosen(true), Chosen(false), Clean)) { Leave(); win.Wrong("The microphone or the speakers cannot be opened"); return; } Engine.Do("mute", ("on", muted)); if (playing != null && !program) { playing = null; SayCall(); } }      // a program goes on by itself, a file has to be started again
     public void Away(Mate m) { m.Inside = m.Muted = false; m.Playing = null; m.Voice(0); Show.Away(m); Draw(); }
     public void Quit() { Show.StopMine(); if (Inside) { Inside = false; _ = Sound.Stop(); } }
     public async void Trial(bool on) { if (on == trial) return; trial = on; if (!on) { if (!Inside && !coming) await Sound.TrialOff(); return; } if (!await Sound.Trial(Chosen(true), Chosen(false), Clean, v => win.DispatcherQueue.TryEnqueue(() => { if (Level != null) Level.Value = v; }))) { trial = false; win.Shut(); win.Wrong("The microphone or the speakers cannot be opened"); } }
@@ -60,7 +64,7 @@ class Call
         var fly = new Flyout(); var c = Col(6, Text(T("Listen together"), 14, true)); c.Width = 270; List<(int, string)> all; try { all = JsonDocument.Parse(Engine.Ask("apps")).RootElement.EnumerateArray().Select(x => (x[0].GetInt32(), x[1].GetString())).ToList(); } catch { all = new(); } var q = Text(T(all.Count == 0 ? "Start some music first, for example in Spotify, and open this again. Or play a file." : "The others hear only what you choose here"), 12.5, false, Quiet); q.TextWrapping = TextWrapping.Wrap; c.Children.Add(q);
         foreach (var (pid, n) in all) { var b = Word(n, () => { fly.Hide(); PlayApp(pid, n); }); c.Children.Add(b); } c.Children.Add(Word(T("Play a file"), () => { fly.Hide(); Pick(); })); fly.Content = c; return fly;
     }
-    public void PlayApp(int pid, string name) { StopPlaying(); Engine.Do("hear", ("pid", pid)); playing = name; SayCall(); }
+    public void PlayApp(int pid, string name) { StopPlaying(); Engine.Do("hear", ("pid", pid)); program = true; playing = name; SayCall(); }
 
     public List<(string Id, string Name)> Devices(bool mic) { try { return Sound.Devices(mic); } catch { return new(); } }
     static string[] Kept() { try { return File.ReadAllLines(Path.Combine(App.Home, "devices")); } catch { return new[] { "", "" }; } }
@@ -76,7 +80,7 @@ class Call
     }
     async System.Threading.Tasks.Task<string> Choose_() { var p = new Windows.Storage.Pickers.FileOpenPicker(); foreach (var x in new[] { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".wma", ".ogg", ".opus" }) p.FileTypeFilter.Add(x); WinRT.Interop.InitializeWithWindow.Initialize(p, WinRT.Interop.WindowNative.GetWindowHandle(win)); return (await p.PickSingleFileAsync())?.Path; }
     async void Pick() { if (await Choose_() is string f) Play(f); }
-    public async void Play(string f) { Engine.Do("hearstop"); if (!await Sound.Play(f)) { if (playing != null) { playing = null; SayCall(); } win.Wrong("That file cannot be played"); return; } playing = Path.GetFileNameWithoutExtension(f); SayCall(); }
+    public async void Play(string f) { Engine.Do("hearstop"); if (!await Sound.Play(f)) { if (playing != null) { playing = null; SayCall(); } win.Wrong("That file cannot be played"); return; } program = false; playing = Path.GetFileNameWithoutExtension(f); SayCall(); }
 
     public double Heard, Tune, ShowHeard;
     public void Hear(string what, JsonElement e)

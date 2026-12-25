@@ -33,7 +33,7 @@ static class Sound
     }
     static AudioGraph graph; static AudioDeviceOutputNode speakers; static AudioFrameOutputNode tap, songTap; static AudioFrameInputNode voices; static AudioFileInputNode song; static Thread pretend; static volatile bool running; static double musicVolume = .7;
     static readonly bool Fake = Environment.GetEnvironmentVariable("ALCOVE_FAKE") != null; static readonly SemaphoreSlim one = new(1, 1);
-    public static event Action Ended, Broken;
+    public static event Action Ended, Broken; /* for tests */ public static void Break() => Broken?.Invoke();
     static AudioEncodingProperties Pcm(uint ch) { var p = AudioEncodingProperties.CreatePcm(48000, ch, 32); p.Subtype = "Float"; return p; }
     static async Task<DeviceInformation> Find(string id) { if (string.IsNullOrEmpty(id)) return null; try { return await DeviceInformation.CreateFromIdAsync(id); } catch { return null; } }      // not plugged in any more: what the system uses
     static void With(AudioFrame f, bool write, Action<IntPtr, int> go) { using var b = f.LockBuffer(write ? AudioBufferAccessMode.Write : AudioBufferAccessMode.Read); using var r = b.CreateReference(); r.As<IMemoryBufferByteAccess>().GetBuffer(out var p, out _); go(p, (int)b.Length); }

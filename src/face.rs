@@ -70,11 +70,11 @@ impl Face {
     /// How loud the voice is, 0 to 1. The ring glides there, and nothing runs when it is quiet.
     pub fn voice(&self, level: f64) {
         self.imp().want.set(level);
-        if self.imp().tick.borrow().is_some() { return }
+        if self.imp().tick.borrow().is_some() || (level - self.imp().level.get()).abs() < 0.01 || !self.is_mapped() { if !self.is_mapped() { self.imp().level.set(level) } return }
         let id = self.add_tick_callback(|f, _| {
             let i = f.imp(); let (l, w) = (i.level.get(), i.want.get());
             i.level.set(l + (w - l) * if w > l { 0.35 } else { 0.12 }); f.queue_draw();
-            if w == 0.0 && l < 0.01 { i.level.set(0.0); i.tick.take(); return glib::ControlFlow::Break }
+            if (w - l).abs() < 0.01 { i.level.set(w); i.tick.take(); return glib::ControlFlow::Break }
             glib::ControlFlow::Continue
         });
         self.imp().tick.replace(Some(id));

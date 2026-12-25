@@ -1,7 +1,7 @@
 //! What is said. Each of you has one list of things you have done, in order; both computers keep both lists. When you meet
 //! again you only tell how far you have come, and get the rest. So nothing is lost, and nothing comes twice.
 use crate::keys::{Public, random};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -29,7 +29,8 @@ pub enum Change { New(Id), Edited(Id), Liked(Id, String), Gone(Id) }
 
 #[derive(Default)]
 pub struct Talk { pub mine: Vec<Op>, pub theirs: BTreeMap<Public, Vec<Op>>, pub msgs: Vec<Msg>, latest: u64, /// Likes whose message has not come yet: the two lists are read one after the other.
-    late: Vec<(Id, Option<Public>, String, bool)> }
+    late: Vec<(Id, Option<Public>, String, bool)>, /// Which messages there are, so that a long history does not have to be searched for every new one.
+    known: HashSet<Id> }
 impl Msg {
     fn like(&mut self, who: Option<Public>, emoji: &str, on: bool) { if self.likes.iter().all(|l| l.0 != emoji) { if self.likes.len() >= 40 { return } self.likes.push((emoji.into(), false, vec![])) } let l = self.likes.iter_mut().find(|l| l.0 == emoji).expect("just there"); match who { None => l.1 = on, Some(w) => { l.2.retain(|x| *x != w); if on { l.2.push(w); l.2.sort_unstable() } } } self.likes.retain(|l| l.1 || !l.2.is_empty()) }
 }
@@ -48,12 +49,12 @@ impl Talk {
         if !op.sane() { self.list(who).push(Op::Delete { id: 0 }); return (None, false) }      // still counted, so both agree on how many there are
         let (mut change, mut scrub) = (None, false);
         match &op {
-            Op::Say { id, room, at, text, answers, file } => if self.get(*id).is_none() && !(text.is_empty() && file.is_none()) {
+            Op::Say { id, room, at, text, answers, file } => if !self.known.contains(id) && !(text.is_empty() && file.is_none()) {
                 let at = (*at).min(millis() + 120_000); self.latest = self.latest.max(at); let nr = self.list(who).len() as u64 + 1;
-                let m = Msg { id: *id, mine: who.is_none(), who, room: *room, at, text: text.clone(), answers: *answers, file: file.clone(), edited: false, likes: vec![], nr }; let mut m = m; self.late.retain(|l| if l.0 == *id { m.like(l.1, &l.2, l.3); false } else { true }); let i = self.msgs.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); self.msgs.insert(i, m); change = Some(Change::New(*id));
+                let m = Msg { id: *id, mine: who.is_none(), who, room: *room, at, text: text.clone(), answers: *answers, file: file.clone(), edited: false, likes: vec![], nr }; let mut m = m; self.late.retain(|l| if l.0 == *id { m.like(l.1, &l.2, l.3); false } else { true }); let i = self.msgs.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); self.msgs.insert(i, m); self.known.insert(*id); change = Some(Change::New(*id));
             },
             Op::Edit { id, text } => if let Some(m) = self.spot(*id).filter(|m| m.who == who && !text.is_empty()) { m.edited = true; if m.text != *text { m.text = text.clone(); change = Some(Change::Edited(*id)); scrub = true } },
-            Op::Delete { id } => if let Some(i) = self.msgs.iter().position(|m| m.id == *id && m.who == who) { self.msgs.remove(i); change = Some(Change::Gone(*id)); scrub = true },
+            Op::Delete { id } => if let Some(i) = self.msgs.iter().position(|m| m.id == *id && m.who == who) { self.msgs.remove(i); self.known.remove(id); change = Some(Change::Gone(*id)); scrub = true },
             Op::Like { id, emoji, on } => if let Some(m) = self.spot(*id) { m.like(who, emoji, *on); change = Some(Change::Liked(*id, emoji.clone())) } else if self.late.len() < 5000 { self.late.push((*id, who, emoji.clone(), *on)) },
         }
         let list = self.list(who);

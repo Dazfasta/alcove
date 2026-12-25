@@ -28,7 +28,7 @@ class Chat
     class Shown { public Msg M; public Border Card; public TextBlock Body; public StackPanel Likes; public bool Head; public TextBlock When; }
     static readonly string[] Rooms = { "general", "games", "pictures" }; const int Many = 300;
     readonly Main win; public readonly Grid All = Rows(Star, Auto, Auto, Auto); readonly StackPanel list = new() { VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(0, 0, 0, 8) }; readonly ScrollViewer scroll; readonly TextBox text; readonly TextBlock writes = Text("", 12.5, false, Quiet), barText = Text("", 13, false, Quiet); readonly StackPanel writing; readonly Border bar; readonly Button jump, send;
-    List<Msg> talk = new(); readonly List<Shown> shown = new(); readonly Dictionary<string, byte[]> files = new(); readonly List<(string H, Action<byte[]> F)> wants = new(); int at, much = Many, typing; long delivered; string day = ""; string last; bool stick = true; string answering, editing; DateTime? typed; string known = null; readonly List<(string Who, DateTime At)> writers = new(); readonly StackPanel tools; Shown pointed;
+    List<Msg> talk = new(); readonly List<Shown> shown = new(); readonly Dictionary<string, (BitmapImage S, double W, double H)> pics = new(); readonly List<(string H, Action<byte[]> F)> wants = new(); int at, much = Many, typing; long delivered; string day = ""; string last; bool stick = true; string answering, editing; DateTime? typed; string known = null; readonly List<(string Who, DateTime At)> writers = new(); readonly StackPanel tools; Shown pointed;
 
     public Chat(Main w)
     {
@@ -63,13 +63,13 @@ class Chat
     public void Delivered(long n) { delivered = n; foreach (var s in shown) if (s.M.Mine && s.M.Nr <= n) s.Card.Opacity = 1; }
     public int? Changed(string what, string id, string emoji, Msg m)
     {
-        if (what == "new" && m != null) { bool here = m.Room == at; int i = talk.FindIndex(x => x.At > m.At || x.At == m.At && string.CompareOrdinal(x.Id.PadLeft(32, '0'), m.Id.PadLeft(32, '0')) > 0); if (i < 0) talk.Add(m); else talk.Insert(i, m); if (here && i < 0) Add(m, true); else if (here) Fill(); return !m.Mine && !here ? m.Room : null; }
+        if (what == "new" && m != null) { bool here = m.Room == at; int i = talk.FindIndex(x => x.At > m.At || x.At == m.At && string.CompareOrdinal(x.Id.PadLeft(32, '0'), m.Id.PadLeft(32, '0')) > 0); if (i < 0) talk.Add(m); else talk.Insert(i, m); if (here && i < 0 && !(stick && shown.Count >= much + 200)) Add(m, true); else if (here) Fill(); /* a long evening: the oldest leave the window */ return !m.Mine && !here ? m.Room : null; }
         if (what == "gone") { talk.RemoveAll(x => x.Id == id); Vanish(id); return null; }
         int k = talk.FindIndex(x => x.Id == id); if (k < 0 || m == null) return null; talk[k] = m; var s = shown.Find(x => x.M.Id == id); if (s == null) return null; s.M = m;
         if (what == "edited") { Body(s.Body, m); Tip(s.Body, T("Edited")); Glow(s); } if (what == "liked") Likes(s, emoji); return null;
     }
-    public void File_(string h, byte[] b) { foreach (var w in wants.Where(w => w.H == h).ToList()) w.F(b); wants.RemoveAll(w => w.H == h); if (b.Length <= 6 << 20) { if (files.Values.Sum(x => (long)x.Length) > 96 << 20) files.Clear(); files[h] = b; } }
-    void Want(string h, Action<byte[]> f) { if (files.TryGetValue(h, out var b)) { f(b); return; } wants.Add((h, f)); Engine.Do("want", ("hash", h)); }
+    public void File_(string h, byte[] b) { foreach (var w in wants.Where(w => w.H == h).ToList()) w.F(b); wants.RemoveAll(w => w.H == h); }
+    void Want(string h, Action<byte[]> f) { wants.Add((h, f)); Engine.Do("want", ("hash", h)); }
     public async void Types(bool on) { int n = ++typing; ring.IsActive = on; writing.Visibility = on ? Visibility.Visible : Visibility.Collapsed; if (on) { await Task.Delay(7000); if (n == typing) { writers.Clear(); Types(false); } } }
     public void TooBig() => TellMe("That file is too big. 100 MB is the most.");
     void TellMe(string s) { barText.Text = T(s); bar.Visibility = Visibility.Visible; }
@@ -140,7 +140,9 @@ class Chat
         if (f.Picture)
         {
             var im = new Image { Stretch = Stretch.Uniform, MaxWidth = 420, MaxHeight = 320 }; var b = new Button { Content = im, Padding = new Thickness(0), Width = 220, Height = 124, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(8), Background = B(0x0DFFFFFF) }; Tip(b, $"{name} · {Kit.Size(f.Size)}");
-            Want(f.Hash, async d => { if (!IsPicture(d)) return; try { var s = new BitmapImage(); using var ms = new MemoryStream(d); await s.SetSourceAsync(ms.AsRandomAccessStream()); if (s.PixelWidth is 0 or > 16384 || s.PixelHeight > 16384) return; double k = Math.Min(1, Math.Min(420.0 / s.PixelWidth, 320.0 / s.PixelHeight)); b.Width = s.PixelWidth * k; b.Height = s.PixelHeight * k; im.Source = s; } catch { } }); b.Click += (s, e) => Want(f.Hash, d => Save(name, d)); return b;
+            void Put((BitmapImage S, double W, double H) p) { b.Width = p.W; b.Height = p.H; im.Source = p.S; }
+            // how big it is stands in its first bytes. Only then is it unpacked, and no bigger than a sharp screen can show it here
+            if (pics.TryGetValue(f.Hash, out var had)) Put(had); else Want(f.Hash, async d => { if (!IsPicture(d)) return; try { using var ms = new MemoryStream(d); using var r = ms.AsRandomAccessStream(); var z = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(r); double w = z.OrientedPixelWidth, h = z.OrientedPixelHeight; if (w < 1 || h < 1 || w > 16384 || h > 16384 || w * h > 120e6) return; double k = Math.Min(1, Math.Min(420 / w, 320 / h)); b.Width = w * k; b.Height = h * k; var s = new BitmapImage(); if (k < .4 && d[0] != 'G') s.DecodePixelWidth = Math.Max(1, (int)(z.PixelWidth * k * 2)); r.Seek(0); await s.SetSourceAsync(r); if (pics.Count > 60) pics.Clear(); pics[f.Hash] = (s, w * k, h * k); Put(pics[f.Hash]); } catch { } }); b.Click += (s, e) => Want(f.Hash, d => Save(name, d)); return b;
         }
         var btn = Bare("\uE896", T("Save"), null_); btn.Click += (s, e) => { btn.IsEnabled = false; Want(f.Hash, d => { btn.IsEnabled = true; Save(name, d); }); }; var n = Text(name, 14, true); n.MaxWidth = 320; return new Border { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 10, 8, 10), CornerRadius = new CornerRadius(8), Background = B(0x0DFFFFFF), BorderBrush = B(0x12FFFFFF), BorderThickness = new Thickness(1), Child = Row(13, Icon("\uE8A5", 24), Col(1, n, Text(Kit.Size(f.Size), 12.5, false, Quiet)), btn) };
     }

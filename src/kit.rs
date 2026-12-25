@@ -10,3 +10,13 @@ pub fn icon(name: &str, tip: &str) -> gtk::Button { let b = gtk::Button::from_ic
 pub type Color = (f32, f32, f32);
 /// Everybody has a colour of their own, in the order they came.
 pub fn color_of(i: usize) -> Color { const C: [Color; 7] = [FRIEND, (0.62, 0.90, 0.62), (0.95, 0.66, 0.86), (0.99, 0.90, 0.50), (0.74, 0.71, 1.0), (0.50, 0.90, 0.86), (1.0, 0.62, 0.60)]; C[i % C.len()] }
+/// A list of emoji is nearly two thousand small pictures. It is made when somebody opens it, and thrown away once it has rested.
+pub fn emoji_list(b: &gtk::MenuButton, picked: impl Fn(&str) + 'static, open: impl Fn(bool) + 'static) {
+    let (picked, open) = (std::rc::Rc::new(picked), std::rc::Rc::new(open));
+    b.set_create_popup_func(move |b| {
+        if b.popover().is_some() { return } let c = gtk::EmojiChooser::new(); let f = picked.clone(); c.connect_emoji_picked(move |_, e| f(e)); let (o, b2) = (open.clone(), b.downgrade());
+        c.connect_visible_notify(move |c| { o(c.is_visible()); if !c.is_visible() { let b = b2.clone(); gtk::glib::timeout_add_seconds_local_once(20, move || if let Some(b) = b.upgrade() && b.popover().is_some_and(|p| !p.is_visible()) { b.set_popover(None::<&gtk::Popover>); tidy_up() }); } }); b.set_popover(Some(&c));
+    });
+}
+/// Gives memory that is not used any more back to the computer.
+pub fn tidy_up() { #[cfg(target_env = "gnu")] { unsafe extern "C" { fn malloc_trim(pad: usize) -> i32; } unsafe { malloc_trim(0); } } }
