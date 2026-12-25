@@ -31,6 +31,7 @@ const SV: &[(&str, &str)] = &[
     ("Who is here, and the number to compare", "Visa personen och numret att jämföra"),
     ("Watch this stream", "Titta på den här streamen"),
     ("Nobody can hear you yet", "Ingen kan höra dig än"),
+    ("What you write here shows up in the other window", "Det du skriver här syns i det andra fönstret"),
     ("Look around on your own", "Prova appen själv"),
     ("Opens two windows that are friends with each other. Nothing in them is kept", "Öppnar två fönster som är vänner med varandra. Inget i dem sparas"),
     ("Test friend", "Testvän"),

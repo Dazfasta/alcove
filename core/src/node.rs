@@ -154,7 +154,7 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
 /// Finds one friend, talks until the connection ends, and starts looking again. For ever.
 async fn keep_going(room: Arc<Room>, line: Arc<Line>) {
     loop {
-        let one = async { let dht = { let mut n = room.notes.lock().await; match &*n { Some(d) => d.clone(), None => { let d = Link::notes(&(room.setup)())?; *n = Some(d.clone()); d } } }; if !dht.bootstrapped().await { *room.notes.lock().await = None; return Err(OFFLINE.into()) }
+        let one = async { let dht = { let mut n = room.notes.lock().await; match &*n { Some(d) => d.clone(), None => { let d = Link::notes(&(room.setup)())?; *n = Some(d.clone()); d } } }; if (room.setup)().near.is_none() && !dht.bootstrapped().await { *room.notes.lock().await = None; return Err(OFFLINE.into()) }
             let link = Arc::new(Link::with(room.key.clone(), (room.setup)(), dht)?); *line.end.lock().unwrap() = Some(link.end.clone());
             let (l, r) = (link.clone(), room.clone()); let _eye = Drop_(tokio::spawn(async move { loop { sleep(Duration::from_secs(6)).await; r.say(News::Seen(l.seen_as().await.map(|a| a.ip().to_string()))); sleep(Duration::from_secs(60)).await } }));
             loop {
@@ -267,7 +267,7 @@ async fn take_it(room: &Arc<Room>, h: Hash, mut r: RecvStream) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*; use crate::store::tests::dir; use std::sync::OnceLock;
-    static NET: OnceLock<Vec<String>> = OnceLock::new(); fn setup() -> Setup { Setup { port: 0, bootstrap: NET.get().cloned(), ask_router: false } }
+    static NET: OnceLock<Vec<String>> = OnceLock::new(); fn setup() -> Setup { Setup { port: 0, bootstrap: NET.get().cloned(), ask_router: false, near: None } }
     fn net() { NET.get_or_init(|| { let n = mainline::Testnet::builder(20).build().unwrap(); let b = n.bootstrap.clone(); std::mem::forget(n); b }); }
     struct T { n: Node, d: PathBuf }
     impl T {
