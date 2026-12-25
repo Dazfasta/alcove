@@ -5,13 +5,14 @@
 <p align="center"><a href="docs/demo.mp4"><img src="docs/demo.webp" alt="Alcove: friends write, let a third one in, sit down in the lounge, and one streams a landscape to the others"></a></p>
 
 <p align="center">
-<a href="https://github.com/Dazfasta/alcove/releases/latest/download/Alcove-Windows.zip"><img src="docs/get-windows.png" width="230" alt="Download for Windows 10 and 11"></a>
+<a href="https://github.com/Dazfasta/alcove/releases/latest/download/Alcove-Setup.exe"><img src="docs/get-windows.png" width="230" alt="Download for Windows 10 and 11"></a>
 <a href="https://github.com/Dazfasta/alcove/releases/latest/download/alcove-linux.tar.gz"><img src="docs/get-linux.png" width="230" alt="Download for Linux"></a>
 </p>
 
 | | |
 |---|---|
-| ![Watching a friend's stream above the chat, with everybody in the lounge to the left](docs/stream.jpg) | ![Three friends in the lounge](docs/chat.jpg) |
+| ![Alcove on Windows: watching a friend's stream above the chat, with everybody in the lounge to the left](docs/stream.jpg) | ![Alcove on Linux: the same, in the style of GNOME](docs/linux.jpg) |
+| Windows | Linux |
 
 ## What you do with it
 
@@ -24,7 +25,8 @@
 - **Talk** in the lounge, with noise and echo taken away.
 - **Stream** a screen or a window with its sound. Nothing is sent until somebody watches, and several can stream at once.
 - **Soundboard**, and **listen together** to a song or to a program that plays one.
-- **Windows and Linux together**, in any mix.
+- **Windows and Linux together**, in any mix. Each looks like the system it is on.
+- **Stays by the clock** when you close the window, so that messages arrive. **Quit** there ends it completely.
 
 ## A room with more than two
 
@@ -42,11 +44,11 @@ It is early. It is tested with three at a time, Windows and Linux together, on t
 - It does not hide your IP address. **Everybody in the room can see it**; use a VPN if you don't want that.
 - It does not protect a computer that already has malware.
 - Two people have to be online at the same time for a message to pass between them. There is no server that keeps anything for you.
-- It does not update itself yet. New versions show up under [Releases](https://github.com/Dazfasta/alcove/releases), and what is new is in the [changelog](CHANGELOG.md).
+- New versions are offered inside the app, and put in place when you press **Update**. Only a file signed with Alcove's own key is accepted. What is new is in the [changelog](CHANGELOG.md).
 
 ## Install
 
-**Windows 10 or 11:** download `Alcove-Windows.zip`, unzip it anywhere and open **Alcove.exe**. Windows may warn because the app is new and unsigned: **More info → Run anyway**. If the firewall asks, allow it: that makes it easier for your friends to reach you.
+**Windows 10 or 11:** download `Alcove-Setup.exe`, open it and press **Install**. It needs no administrator, and you remove it like any other app under Settings → Apps. Windows may warn because the app is new and unsigned: **More info → Run anyway**. If the firewall asks, allow it: that makes it easier for your friends to reach you.
 
 **Linux:** download `alcove-linux.tar.gz`, unpack it and run `./install.sh`. It needs GTK 4.14, libadwaita 1.5 and GStreamer, and tells you if something is missing.
 
@@ -62,10 +64,13 @@ It is early. It is tested with three at a time, Windows and Linux together, on t
 | `core/src/store.rs` | what is kept on your computer, encrypted |
 | `core/src/node.rs` | all of that together: one line to each friend, and how a new one is introduced |
 | `src/sound.rs` | microphone, soundboard, listening together. The microphone is only opened while you are in the lounge |
+| `src/tray.rs` | the symbol in the top bar on Linux |
+| `core/src/update.rs` | asks for a new version, and accepts it only if it is signed |
 | `core/src/film.rs` | sends the pictures of a stream, each on an encrypted stream of its own |
 | `src/screen.rs`, `src/stage.rs` | streaming a screen or a window. Your system asks what may be shown, and nothing is sent until somebody watches |
 | `src/window.rs`, `src/chat.rs` | what you see on Linux |
-| `win/app` | what you see on Windows: WinUI 3, in C# |
+| `win/app` | what you see on Windows: WinUI 3, in C#. `Setup.cs` is the window that installs it |
+| `win/setup` | the small file that carries Alcove and opens that window |
 | `win/engine` | joins that window to the same core: voice, streams and the computer's sound |
 
 ## What it talks to
@@ -73,6 +78,7 @@ It is early. It is tested with three at a time, Windows and Linux together, on t
 - the Alcove of each friend, directly
 - the public BitTorrent DHT, to find your friends. The notes there are encrypted and move every day
 - your own router, to ask for an open port (UPnP, NAT-PMP, PCP)
+- GitHub, twice a day, to ask if there is a new version. It sees your address and nothing else about you. You can turn this off in the settings
 
 Nothing else. A link you click opens in your browser.
 

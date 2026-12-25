@@ -49,6 +49,10 @@ static class Kit
     {
         var v = ElementCompositionPreview.GetElementVisual(e); var c = v.Compositor; var a = c.CreateVector3KeyFrameAnimation(); a.InsertExpressionKeyFrame(1, "this.FinalValue", c.CreateCubicBezierEasingFunction(new Vector2(.2f, .9f), new Vector2(.3f, 1))); a.Duration = TimeSpan.FromMilliseconds(260); a.Target = "Offset"; var i = c.CreateImplicitAnimationCollection(); i["Offset"] = a; v.ImplicitAnimations = i;
     }
+    /// <summary>Alcove is always dark, but Windows draws the three buttons in the corner after its own light or dark: black on dark, that nobody sees.</summary>
+    public static void Light(Microsoft.UI.Windowing.AppWindowTitleBar t) { t.ButtonForegroundColor = t.ButtonHoverForegroundColor = t.ButtonPressedForegroundColor = Colors.White; t.ButtonInactiveForegroundColor = C(0xFF8A90A6); t.ButtonBackgroundColor = t.ButtonInactiveBackgroundColor = Colors.Transparent; t.ButtonHoverBackgroundColor = C(0x20FFFFFF); t.ButtonPressedBackgroundColor = C(0x14FFFFFF); }
+    /// <summary>Alcove's own colour instead of Windows', on every button and switch.</summary>
+    public static void Tint(Color c) { Accent.Color = c; var r = Application.Current.Resources; foreach (var k in new[] { "SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight2", "SystemAccentColorLight3", "SystemAccentColorDark1", "SystemAccentColorDark2", "SystemAccentColorDark3" }) r[k] = c; foreach (var k in new[] { "AccentFillColorDefaultBrush", "AccentFillColorSecondaryBrush", "AccentFillColorTertiaryBrush", "AccentTextFillColorPrimaryBrush" }) if (r.TryGetValue(k, out var b) && b is SolidColorBrush s) s.Color = c; }
     public static string Size(long n) => n >= 1 << 20 ? $"{n / 1048576.0:0.0} MB" : n >= 1024 ? $"{n / 1024.0:0} kB" : $"{n} B";
 }
 

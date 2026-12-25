@@ -1,0 +1,10 @@
+#!/bin/sh
+# What people download: dist/Alcove-Setup.exe, and dist/Alcove-Windows.zip that the update inside the app fetches. Builds everything first. usage: win/paket.sh
+cd "$(dirname "$0")/.." || exit 1; sh win/bygg.sh || exit 1; S=~/Public/fluent; T=$(mktemp -d) || exit 1; V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); mkdir -p dist
+printf '[assembly: System.Reflection.AssemblyVersion("%s.0")]\n' "$V" > "$S/V.cs"; cp win/setup/Setup.cs win/setup/setup.manifest win/app/alcove.ico "$S/"
+vm() { python3 -c 'import sys,os; sys.path.insert(0,os.path.expanduser("~/.cache/fluent")); from vm import run; print(run(sys.argv[1],500))' "$1"; }
+CSC='$s="\\10.0.2.4\qemu\fluent"; $w="C:\alcove\setup"; New-Item -ItemType Directory -Force $w|Out-Null; Copy-Item $s\Setup.cs,$s\V.cs,$s\setup.manifest,$s\alcove.ico $w -Force; Set-Location $w; $f=@("/nologo","/codepage:65001","/target:winexe","/platform:x64","/optimize+","/win32icon:alcove.ico","/win32manifest:setup.manifest","/resource:alcove.ico,alcove.ico","/r:System.Windows.Forms.dll","/r:System.Drawing.dll","/r:System.IO.Compression.dll","/r:System.IO.Compression.FileSystem.dll"); $c="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe";'
+vm "$CSC"' Remove-Item C:\alcove\ut\Uninstall.exe -EA SilentlyContinue; Get-ChildItem C:\alcove\ut -Recurse -Include *.pdb | Remove-Item -Force; tar -cf $w\slut.tar -C C:\alcove\ut .; Copy-Item $w\slut.tar $s\ -Force; Remove-Item $w\slut.tar'
+mkdir "$T/Alcove"; tar xf "$S/slut.tar" -C "$T/Alcove" || exit 1; cp LICENSE "$T/LICENSE.txt"; rm -f dist/Alcove-Windows.zip; (cd "$T" && zip -q -9 -r - Alcove LICENSE.txt) > dist/Alcove-Windows.zip; cp dist/Alcove-Windows.zip "$S/app.zip"
+vm "$CSC"' Copy-Item $s\app.zip $w -Force; & $c $f /resource:app.zip,app.zip /out:Alcove-Setup.exe Setup.cs V.cs; Copy-Item Alcove-Setup.exe $s\ -Force; Remove-Item app.zip'
+mv "$S/Alcove-Setup.exe" dist/; for f in V.cs Setup.cs setup.manifest alcove.ico slut.tar app.zip; do rm -f "$S/$f"; done; rm -r "$T"; ls -la dist

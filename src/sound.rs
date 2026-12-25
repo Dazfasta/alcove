@@ -14,6 +14,8 @@ impl Sew { fn on(&mut self, p: &mut [u8]) { if p.len() < 12 { return } let ts = 
 /// so the window does not wait for it.
 struct Line { pipe: gst::Pipeline, _watch: gst::bus::BusWatchGuard, far: bool }
 impl Drop for Line { fn drop(&mut self) { if self.far { over(&self.pipe) } else { let _ = self.pipe.set_state(gst::State::Null); } } }
+/// An app that is quiet right now can keep PipeWire waiting for half a minute: never on the thread of the window. What goes wrong comes over the bus.
+fn begin(e: &impl IsA<gst::Element>) { e.upcast_ref::<gst::Element>().call_async(|e| { let _ = if e.parent().is_some() { e.sync_state_with_parent().map_err(|_| ()) } else { e.set_state(gst::State::Playing).map(|_| ()).map_err(|_| ()) }; }) }
 pub fn over(e: &impl IsA<gst::Element>) { e.call_async(|e| { let _ = e.set_state(gst::State::Null); }) }
 type Heard = Rc<dyn Fn(Event)>;
 #[derive(Debug, Clone)]
@@ -103,7 +105,7 @@ impl Sound {
         let s = match p { Play::File(f) => format!("filesrc location=\"{}\" ! decodebin3 ! {raw} ! tee name=t t. ! queue ! {send} t. ! queue ! volume volume={:.2} ! {}", q(&f.to_string_lossy()), self.loud.lock().unwrap().music, speaker("Alcove", &chosen(&self.out.borrow(), "Audio/Sink"))),
             // never let PipeWire pick something else, such as the microphone, when the app goes away
             Play::App(a) => format!("pipewiresrc target-object=\"{}\" do-timestamp=true client-name=Alcove stream-properties=\"props,node.dont-reconnect=true,node.dont-fallback=true,node.dont-move=true,media.role=Music\" ! {raw} ! {}", q(&a.serial), send.replace("sync=true", "sync=false")) };
-        let l = self.line(&s, true)?; self.sew[0].lock().unwrap().first = None; self.outlet(&l, MUSIC); l.pipe.set_state(gst::State::Playing).map_err(|_| "cannot be played".to_string())?; self.song.replace(Some(l)); Ok(())
+        let l = self.line(&s, true)?; self.sew[0].lock().unwrap().first = None; self.outlet(&l, MUSIC); begin(&l.pipe); self.song.replace(Some(l)); Ok(())
     }
     pub fn stop(&self) { self.song.take(); }
 
@@ -117,7 +119,7 @@ impl Sound {
         self.sew[1].lock().unwrap().first = None; self.outlet(&l, SHOW); l.pipe.set_state(gst::State::Playing).map_err(|_| "no sound".to_string())?; let (tx, rx) = async_channel::unbounded(); let child = listen_for_apps(tx)?; let (pw, mw) = (l.pipe.downgrade(), mix.downgrade());
         glib::spawn_future_local(async move { while let Ok((on, a)) = rx.recv().await { let (Some(pipe), Some(mix)) = (pw.upgrade(), mw.upgrade()) else { return }; let name = format!("app-{}", a.serial); if !on { gone(&pipe, &mix, &name); continue } if only.as_ref().is_some_and(|o| *o != a.name) || pipe.by_name(&name).is_some() { continue }
             let s = format!("pipewiresrc target-object=\"{}\" do-timestamp=true client-name=Alcove stream-properties=\"props,node.dont-reconnect=true,node.dont-fallback=true,node.dont-move=true,media.role=Music\" ! queue ! audioconvert ! audioresample ! capsfilter caps=audio/x-raw,rate=48000,channels=2", a.serial);
-            match gst::parse::bin_from_description(&s, true) { Err(e) => eprintln!("alcove: the sound of {}: {e}", a.name), Ok(b) => { b.set_property("name", &name); if pipe.add(&b).is_ok() && b.link(&mix).is_ok() { let _ = b.sync_state_with_parent(); } } } } });
+            match gst::parse::bin_from_description(&s, true) { Err(e) => eprintln!("alcove: the sound of {}: {e}", a.name), Ok(b) => { b.set_property("name", &name); if pipe.add(&b).is_ok() && b.link(&mix).is_ok() { begin(&b) } } } } });
         self.show.replace(Some(Shared { _line: l, child })); Ok(())
     }
     pub fn unshare(&self) { self.show.take(); }

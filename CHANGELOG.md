@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.2
+
+- **Updates inside the app**, on Linux and Windows. Alcove tells you when there is a new version, and one press fetches it, puts it in place and opens it again.
+  Only a file signed with Alcove's own key is accepted. It asks GitHub twice a day, and you can turn that off
+- **Windows: a real installer.** Open `Alcove-Setup.exe` and press Install: Alcove is in the Start menu, and you remove it under Settings → Apps. Your friends and your history from 0.0.1 are still there
+- Windows: the buttons in the corner of the window were black on dark when Windows was in light mode
+- **Linux: a new look**, the way GNOME's own apps look. It follows your light or dark style and your accent colour, and fits in a narrow window
+- **Linux: a symbol in the top bar**, as on Windows. Open Alcove from there, or press Quit to end it completely. (GNOME needs the AppIndicator extension for it; Ubuntu has it already)
+- **Linux: the window no longer freezes when somebody starts to watch your stream.** An app with a paused sound could hold it up for half a minute
+- Linux: Quit ends Alcove at once, whatever is open
+
+If you have 0.0.1: download this one by hand, once. From now on it updates itself.
+
 ## 0.0.1
 
 The first public version, for Linux and Windows.

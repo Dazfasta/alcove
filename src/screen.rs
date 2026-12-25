@@ -61,8 +61,9 @@ impl Way { /// Cannot make the picture smaller.
 /// Bits per second for a good picture.
 fn rate(h: u32, fps: u32) -> u32 { ((h as f64 * h as f64 * 16.0 / 9.0 * fps as f64 * 0.11) as u32).clamp(2_000_000, 50_000_000) }
 
-struct Run { pipe: gst::Pipeline, _watch: gst::bus::BusWatchGuard, _door: Option<OwnedFd> }
-impl Drop for Run { fn drop(&mut self) { let _ = self.pipe.set_state(gst::State::Null); } }
+/// `far`: PipeWire can take its time, so it starts and stops away from the thread of the window. The door closes when it has stopped.
+struct Run { pipe: gst::Pipeline, _watch: gst::bus::BusWatchGuard, door: Option<OwnedFd>, far: bool }
+impl Drop for Run { fn drop(&mut self) { if self.far { let d = self.door.take(); self.pipe.call_async(move |p| { let _ = p.set_state(gst::State::Null); drop(d) }) } else { let _ = self.pipe.set_state(gst::State::Null); } } }
 fn whole_please(p: &gst::Pipeline) { if let Some(o) = p.by_name("out") { let s = gst::Structure::builder("GstForceKeyUnit").field("all-headers", true).field("count", 0u32).build(); o.send_event(gst::event::CustomUpstream::new(s)); } }
 
 /// My stream. It rests until somebody watches.
@@ -105,7 +106,7 @@ impl Caster {
         get("out")?.downcast::<gst_app::AppSink>().map_err(|_| "no way out")?.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |s| { let x = s.pull_sample().map_err(|_| gst::FlowError::Eos)?; let b = x.buffer().ok_or(gst::FlowError::Error)?; m.fetch_add(1, Ordering::Relaxed); sn[1].fetch_add(1, Ordering::Relaxed); let whole = !b.flags().contains(gst::BufferFlags::DELTA_UNIT); let data = b.map_readable().map_err(|_| gst::FlowError::Error)?.to_vec();
             if !film.send(whole, b.pts().map_or(0, |p| p.useconds()), data) { let mut a = asked.lock().unwrap(); if a.elapsed() > Duration::from_millis(300) { *a = Instant::now(); if let Some(p) = weak.upgrade() { p.call_async(whole_please) } } } Ok(gst::FlowSuccess::Ok) }).build());
         let bad = Arc::new(Mutex::new(None)); let b2 = bad.clone(); let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { match m.view() { gst::MessageView::Error(e) => { b2.lock().unwrap().get_or_insert(e.error().to_string()); } gst::MessageView::Eos(_) => { b2.lock().unwrap().get_or_insert(t("The stream ended").into()); } _ => {} } glib::ControlFlow::Continue }).map_err(|e| e.to_string())?;
-        pipe.set_state(gst::State::Playing).map_err(|e| e.to_string())?; Ok(((Run { pipe, _watch: watch, _door: door }, bad), made))
+        pipe.call_async(|p| { let _ = p.set_state(gst::State::Playing); }); Ok(((Run { pipe, _watch: watch, door, far: true }, bad), made))
     }
 }
 impl Drop for Caster { fn drop(&mut self) { self.stop() } }
@@ -139,7 +140,7 @@ impl Viewer {
         let s = format!("appsrc name=in is-live=true format=time do-timestamp=true max-buffers=60 leaky-type=downstream caps=video/x-h264,stream-format=byte-stream,alignment=au ! h264parse ! {reader} ! {conv}queue max-size-buffers=2 leaky=downstream ! gtk4paintablesink name=show sync=false");
         let pipe = gst::parse::launch(&s).map_err(|e| e.to_string())?.downcast::<gst::Pipeline>().map_err(|_| "no pipeline")?; let show = pipe.by_name("show").ok_or("no screen")?; let p = show.property::<gdk::Paintable>("paintable"); let (n, size, ever) = (self.shown.clone(), self.size.clone(), self.ever.clone());
         show.static_pad("sink").ok_or("no pad")?.add_probe(gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM, move |_, i| { match &i.data { Some(gst::PadProbeData::Buffer(_)) => { ever.store(true, Ordering::Relaxed); n.fetch_add(1, Ordering::Relaxed); } Some(gst::PadProbeData::Event(e)) => if let gst::EventView::Caps(c) = e.view() && let Some(s) = c.caps().structure(0) { *size.lock().unwrap() = (s.get("width").unwrap_or(0), s.get("height").unwrap_or(0)) }, _ => {} } gst::PadProbeReturn::Ok });
-        let src = pipe.by_name("in").and_downcast::<gst_app::AppSrc>().ok_or("no way in")?; let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { hear(m); glib::ControlFlow::Continue }).map_err(|e| e.to_string())?; let run = Run { pipe, _watch: watch, _door: None }; run.pipe.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
+        let src = pipe.by_name("in").and_downcast::<gst_app::AppSrc>().ok_or("no way in")?; let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { hear(m); glib::ControlFlow::Continue }).map_err(|e| e.to_string())?; let run = Run { pipe, _watch: watch, door: None, far: false }; run.pipe.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
         self.film.watch(Some((who, Box::new(move |s| { let mut b = gst::Buffer::from_slice(s.data); if !s.whole { b.get_mut().expect("ours").set_flags(gst::BufferFlags::DELTA_UNIT) } let _ = src.push_buffer(b); })))); self.run.replace(Some(run)); Ok(p)
     }
     /// How many pictures since last time, and how big they are.

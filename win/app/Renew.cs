@@ -17,12 +17,12 @@ sealed class Renew
 {
     readonly Main win; string newest; bool busy; readonly Button act = new(); readonly DispatcherTimer often = new() { Interval = TimeSpan.FromHours(12) };
     internal readonly InfoBar Bar = new() { IsClosable = true, Severity = InfoBarSeverity.Informational, Margin = new Thickness(12, 0, 12, 8), Visibility = Visibility.Collapsed };
-    internal string Said = T("The version you have"), Newest => newest ?? ""; string note_; internal Action<string, string, bool> Tell;          // the row in the settings, while they are open
+    internal string Said = T("The version you have"); internal string Newest => newest ?? ""; string note_; internal Action<string, string, bool> Tell;          // the row in the settings, while they are open
     static string Dir => Path.Combine(App.Home, "update"); static string Here => AppContext.BaseDirectory.TrimEnd('\\'); public static string Version => JsonDocument.Parse(Engine.Ask("version")).RootElement.GetString();
     public Renew(Main w)
     {
         win = w; Bar.ActionButton = act; act.Click += (s, e) => Go(); Bar.Closed += (s, e) => Bar.Visibility = Visibility.Collapsed; often.Tick += (s, e) => Look(false);
-        var f = Path.Combine(App.Home, "version"); var was = File.Exists(f) ? File.ReadAllText(f) : ""; var wrong = Path.Combine(App.Home, "update-wrong"); if (File.Exists(wrong)) { Line(T("The update did not work") + ": " + File.ReadAllText(wrong), null, InfoBarSeverity.Warning); File.Delete(wrong); } else if (was != "" && was != Version) Line(T("Alcove is updated to {}", Version), null, InfoBarSeverity.Success); if (was != Version) File.WriteAllText(f, Version);
+        var f = Path.Combine(App.Home, "version"); var was = File.Exists(f) ? File.ReadAllText(f) : ""; var wrong = Path.Combine(App.Home, "update-wrong"); if (File.Exists(wrong)) { Line(T("The update did not work") + ": " + File.ReadAllText(wrong), null, InfoBarSeverity.Warning); File.Delete(wrong); } else if (was != "" && was != Version) Line(T("Alcove is updated to {}", Version), null, InfoBarSeverity.Success); if (was != Version) { File.WriteAllText(f, Version); Place.Listed(); }
         bool test = Environment.GetEnvironmentVariable("ALCOVE_UPDATE") != null; if (App.Own && !test) return; Start(test ? 1 : 12);
     }
     async void Start(int s) { await Task.Run(() => { for (int i = 0; i < 20; i++) try { if (Directory.Exists(Dir)) Directory.Delete(Dir, true); return; } catch { Thread.Sleep(500); } }); await Task.Delay(s * 1000); Look(false); often.Start(); }
@@ -48,7 +48,7 @@ sealed class Renew
             });
             var i = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) }; i.ArgumentList.Add("--replace"); i.ArgumentList.Add(Environment.ProcessId.ToString()); i.ArgumentList.Add(Here); Process.Start(i); t.Stop(); win.QuitAll();
         }
-        catch (Exception x) { t.Stop(); busy = false; Line(T("The update did not work") + ": " + x.Message, T("Try again"), InfoBarSeverity.Warning); Row(T("The update did not work")); }
+        catch (Exception x) { t.Stop(); busy = false; Line(T("The update did not work") + ": " + T(x.Message), T("Try again"), InfoBarSeverity.Warning); Row(T("The update did not work")); }
     }
 
     /// <summary>The new one, started from where it was unpacked: waits until the old one has gone, takes its place, and opens. If anything is in the way, the old one is put back.</summary>

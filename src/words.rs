@@ -1,6 +1,9 @@
 //! The words, English and Swedish.
 use std::sync::OnceLock;
 const SV: &[(&str, &str)] = &[
+    ("General", "Allmänt"),
+    ("New versions", "Nya versioner"),
+    ("Chat, voice and streaming", "Chatt, röst och streaming"),
     ("Tell me about new versions", "Säg till om nya versioner"),
     ("Asks GitHub twice a day. GitHub sees your address, but nothing else about you", "Frågar GitHub två gånger om dagen. GitHub ser din adress, men inget annat om dig"),
     ("Look now", "Leta nu"),
@@ -208,6 +211,23 @@ const SV: &[(&str, &str)] = &[
     ("That program cannot be heard", "Det programmet går inte att höra"),
     ("This computer cannot pack the stream", "Den här datorn kan inte packa streamen"),
     ("Open Alcove", "Öppna Alcove"),
+    ("the file is not the one that was signed", "filen är inte den som signerades"),
+    // the window that installs it on Windows
+    ("Install", "Installera"),
+    ("Uninstall", "Ta bort"),
+    ("Installing: {} %", "Installerar: {} %"),
+    ("Removing", "Tar bort"),
+    ("Shortcut on the desktop", "Genväg på skrivbordet"),
+    ("Version {}", "Version {}"),
+    ("Alcove is installed", "Alcove är installerat"),
+    ("You find it in the Start menu", "Du hittar det i Startmenyn"),
+    ("It did not work", "Det gick inte"),
+    ("There is something else in the folder already", "Det ligger redan något annat i mappen"),
+    ("Uninstall Alcove?", "Ta bort Alcove?"),
+    ("Alcove is gone", "Alcove är borttaget"),
+    ("Delete friends and history too", "Ta bort vänner och historik också"),
+    ("Your friends and what you have written stay on this computer, in case you install it again.", "Dina vänner och det ni har skrivit ligger kvar på datorn, om du vill installera igen."),
+    ("Your friends and everything you have written are deleted from this computer. This cannot be undone.", "Dina vänner och allt ni har skrivit raderas från datorn. Det går inte att ångra."),
     ("That file cannot be played", "Den filen går inte att spela"),
     ("That file is too big. 100 MB is the most.", "Filen är för stor. 100 MB är det mesta."),
     ("Save", "Spara"),

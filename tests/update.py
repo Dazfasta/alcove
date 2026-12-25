@@ -23,6 +23,8 @@ def do(l):
         if len(L) >= N: return L[N - 1].split(" ", 1)[1]
         time.sleep(.03)
     sys.exit("no answer: " + l + open(OUT + "/a.err").read()[-900:])
+def bye(p):
+    global N; N += 1; open(OUT + "/a.do", "a").write("quit\n"); p.wait(9)          # it is gone before it can answer
 def until(l, f, what, s=20):
     t = time.time()
     while time.time() - t < s:
@@ -31,7 +33,7 @@ def until(l, f, what, s=20):
         time.sleep(.1)
     ok(False, f"{what}: {x!r}")
 # nothing newer
-p = start(); now = do("version"); note(now, NOW); time.sleep(2.5); ok(do("newest") == "", "nothing newer, nothing said"); do("look"); until("said", lambda x: "newest" in x, "asked by hand"); do("quit"); p.wait(9)
+p = start(); now = do("version"); note(now, NOW); time.sleep(2.5); ok(do("newest") == "", "nothing newer, nothing said"); do("look"); until("said", lambda x: "newest" in x, "asked by hand"); bye(p)
 # a false note, and a false file
 good = note("0.0.3", NEXT); open(W + "/latest/download/update.txt", "w").write(good.replace("0.0.3", "0.0.4")); p = start(); time.sleep(3); ok(do("newest") == "", "a note that is not signed right is not believed"); do("look"); until("said", lambda x: "GitHub" in x, "and it says so")
 note("0.0.3", NEXT); do("look"); until("newest", lambda x: x == "0.0.3", "the new one is found"); do("shot found"); f = W + "/download/v0.0.3/alcove-linux.tar.gz"; b = bytearray(open(f, "rb").read()); b[5000] ^= 1; open(f, "wb").write(b); do("look"); until("fresh", lambda x: "did not work" in x, "a file that was tampered with is refused"); ok(open(BIN, "rb").read() == subprocess.run(["tar", "xzOf", NOW, "alcove/alcove"], capture_output=True).stdout, "the old one is untouched")

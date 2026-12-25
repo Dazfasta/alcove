@@ -12,14 +12,13 @@ enum Doing { Nothing, Answering(Id), Editing(Id) }
 
 pub struct Chat {
     pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, others: RefCell<Vec<(Public, String, Color)>>, writers: RefCell<Vec<(Public, Instant)>>, delivered: Cell<u64>, pics: RefCell<HashMap<Hash, gdk::Texture>>, turn: (async_channel::Sender<()>, async_channel::Receiver<()>), waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, typing: Cell<u32>, writes: gtk::Label, day: RefCell<String>,
-    list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: Motion, writing: Motion, jump: Motion, stick: Cell<bool>,
+    list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: gtk::Button, writing: Motion, jump: Motion, stick: Cell<bool>,
     much: Cell<usize>, bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
     talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<Option<Public>>>, me: Weak<Chat>,
 }
 pub const ROOMS: [&str; 3] = ["general", "games", "pictures"];
 /// So many messages are put in the window at a time.
 const MANY: usize = 300;
-const SMALL: Pose = Pose { open: 0.0, x: 0.0, y: 0.0, scale: 0.4, alpha: 0.0 };
 
 /// Links can be clicked, and that is all: nothing is looked up, and there is no preview.
 fn markup(s: &str) -> String {
@@ -36,22 +35,22 @@ impl Chat {
         let list = col(0, ""); list.set_valign(gtk::Align::End); list.set_vexpand(true); list.set_margin_bottom(8);
         let page = Motion::new(&list); page.set_vexpand(true);
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).min_content_height(120).child(&page).build(); scroll.add_css_class("chat");
-        let jb = gtk::Button::new(); jb.add_css_class("jump"); let jr = row(7, ""); jr.append(&label(t("To the latest"), "")); jr.append(&gtk::Image::from_icon_name("go-down-symbolic")); jb.set_child(Some(&jr));
+        let jb = gtk::Button::new(); jb.add_css_class("osd"); jb.add_css_class("circular"); let jr = row(7, ""); let jl = label(t("To the latest"), ""); jl.set_margin_start(8); jr.append(&jl); jr.set_margin_end(8); jr.append(&gtk::Image::from_icon_name("go-down-symbolic")); jb.set_child(Some(&jr));
         let jump = Motion::new(&jb); jump.set_halign(gtk::Align::Center); jump.set_valign(gtk::Align::End); jump.set_margin_bottom(10); jump.set_pose(Pose { y: 18.0, alpha: 0.0, scale: 0.9, ..Pose::REST }); jump.set_can_target(false);
         let over = gtk::Overlay::new(); over.set_child(Some(&scroll)); over.add_overlay(&jump); over.set_vexpand(true);
-        let wr = row(7, "writing"); wr.set_margin_start(24); wr.append(&Dots::new()); let writes = label("", ""); wr.append(&writes); wr.set_height_request(24);
+        let wr = row(7, "dim-label caption"); wr.set_margin_start(24); wr.append(&Dots::new()); let writes = label("", ""); wr.append(&writes); wr.set_height_request(24);
         let writing = Motion::new(&wr); writing.set_pose(Pose { open: 0.0, y: 8.0, alpha: 0.0, ..Pose::REST });
-        let br = row(8, "answer"); let bar_text = label("", ""); bar_text.set_hexpand(true); bar_text.set_ellipsize(gtk::pango::EllipsizeMode::End); br.append(&bar_text); let bx = icon("window-close-symbolic", t("Cancel")); bx.add_css_class("tiny"); br.append(&bx);
+        let br = row(8, "dim-label"); br.set_margin_start(24); br.set_margin_end(18); let bar_text = label("", ""); bar_text.set_hexpand(true); bar_text.set_ellipsize(gtk::pango::EllipsizeMode::End); br.append(&bar_text); let bx = icon("window-close-symbolic", t("Cancel")); br.append(&bx);
         let bar = Motion::new(&br); bar.set_pose(Pose { open: 0.0, y: 14.0, alpha: 0.0, ..Pose::REST });
-        let write = row(4, "write"); let plus = icon("list-add-symbolic", t("Add a file")); plus.set_valign(gtk::Align::End); write.append(&plus);
-        let text = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(8).bottom_margin(8).left_margin(4).right_margin(4).accepts_tab(false).hexpand(true).build();
+        let write = row(8, ""); write.set_margin_start(18); write.set_margin_end(18); write.set_margin_top(6); write.set_margin_bottom(12); let plus = icon("mail-attachment-symbolic", t("Add a file")); plus.set_valign(gtk::Align::End); write.append(&plus);
+        let text = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(7).bottom_margin(7).left_margin(4).right_margin(4).accepts_tab(false).hexpand(true).build();
         let ts = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::External).propagate_natural_height(true).max_content_height(150).child(&text).hexpand(true).build();
-        let hint = label("", "hint"); hint.set_can_target(false); hint.set_margin_start(8); hint.set_valign(gtk::Align::Center); hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let field = gtk::Overlay::new(); field.set_child(Some(&ts)); field.add_overlay(&hint); field.set_valign(gtk::Align::Center); write.append(&field);
-        let smile = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("Emoji")).valign(gtk::Align::End).direction(gtk::ArrowType::Up).build(); smile.add_css_class("emoji");
+        let hint = label("", "dim-label"); hint.set_can_target(false); hint.set_margin_start(10); hint.set_valign(gtk::Align::Center); hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let field = gtk::Overlay::new(); field.add_css_class("field"); field.set_child(Some(&ts)); field.add_overlay(&hint); field.set_valign(gtk::Align::Center); write.append(&field);
+        let smile = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("Emoji")).valign(gtk::Align::End).direction(gtk::ArrowType::Up).build(); smile.add_css_class("flat");
         write.append(&smile);
-        let sb = gtk::Button::from_icon_name("go-up-symbolic"); sb.add_css_class("send"); sb.set_tooltip_text(Some(t("Send"))); sb.set_valign(gtk::Align::End);
-        let send = Motion::new(&sb).sideways(); send.set_pose(SMALL); write.append(&send);
+        let sb = gtk::Button::from_icon_name("go-up-symbolic"); sb.add_css_class("suggested-action"); sb.add_css_class("circular"); sb.set_sensitive(false); sb.set_tooltip_text(Some(t("Send"))); sb.set_valign(gtk::Align::End);
+        let send = sb.clone(); write.append(&send);
         let all = col(0, ""); all.set_vexpand(true); all.append(&over); all.append(&writing); all.append(&bar); all.append(&write);
 
         // one little toolbar, moved to the message under the pointer
@@ -59,15 +58,15 @@ impl Chat {
         let turn = async_channel::bounded(1); let _ = turn.0.try_send(());      // big pictures are unpacked one at a time
         let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), others: RefCell::default(), writers: RefCell::default(), delivered: Cell::new(0), pics: RefCell::default(), turn, waiting: RefCell::default(), typed: Cell::new(None), typing: Cell::new(0), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
             talk: RefCell::default(), shown: RefCell::default(), at: Cell::new(0), last: Cell::new(None), me: me.clone() });
-        for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("quick"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
-        let more = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("React")).build(); c.tools.append(&more);
+        for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("flat"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
+        let more = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("React")).build(); more.add_css_class("flat"); c.tools.append(&more);
         let (w, v) = (c.me.clone(), c.me.clone()); emoji_list(&more, move |e| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }, move |open| if let Some(c) = v.upgrade() { c.held.set(open) });
         for (n, tip, f) in [("mail-reply-sender-symbolic", "Answer", Chat::answer as fn(&Rc<Chat>, Id)), ("edit-copy-symbolic", "Copy", Chat::copy), ("document-edit-symbolic", "Edit", Chat::edit), ("user-trash-symbolic", "Delete", Chat::delete)] {
-            let b = icon(n, t(tip)); b.add_css_class("tiny"); b.set_widget_name(tip); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c, c.pointed.get()) }); c.tools.append(&b);
+            let b = icon(n, t(tip)); b.set_widget_name(tip); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c, c.pointed.get()) }); c.tools.append(&b);
         }
         let on = |b: &gtk::Button, f: fn(&Rc<Self>)| { let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c) }); };
         on(&plus, Self::pick); on(&sb, Self::say); on(&bx, |c| c.stop(true)); on(&jb, |c| { c.stick.set(true); c.down(520) });
-        let w = c.me.clone(); c.text.buffer().connect_changed(move |b| if let Some(c) = w.upgrade() { let any = b.char_count() > 0; c.hint.set_visible(!any); c.send.spring(if any { Pose::REST } else { SMALL }, 0.6, 430.0); if any && c.typed.get().is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { c.typed.set(Some(Instant::now())); let _ = c.tell.send(Do::Typing(true)); } if !any && c.typed.take().is_some() { let _ = c.tell.send(Do::Typing(false)); } });
+        let w = c.me.clone(); c.text.buffer().connect_changed(move |b| if let Some(c) = w.upgrade() { let any = b.char_count() > 0; c.hint.set_visible(!any); c.send.set_sensitive(any); if any && c.typed.get().is_none_or(|t| t.elapsed() > Duration::from_secs(3)) { c.typed.set(Some(Instant::now())); let _ = c.tell.send(Do::Typing(true)); } if !any && c.typed.take().is_some() { let _ = c.tell.send(Do::Typing(false)); } });
         let k = gtk::EventControllerKey::new(); let w = c.me.clone();
         k.connect_key_pressed(move |_, key, _, m| { let Some(c) = w.upgrade() else { return glib::Propagation::Proceed };
             match key {
@@ -125,10 +124,10 @@ impl Chat {
     fn fill(self: &Rc<Self>) {
         let c = t(ROOMS[self.at.get()]); self.hint.set_text(&t1("Message #{}", c)); self.point(None);
         while let Some(x) = self.list.first_child() { self.list.remove(&x) } self.shown.borrow_mut().clear();
-        let h = col(4, "msg"); let big = label("#", "big"); big.set_halign(gtk::Align::Start); big.set_xalign(0.5); h.append(&big); h.append(&label(&t1("This is the start of #{}", c), "start")); h.append(&label(t("Links are only text. Nothing is contacted until you click."), "quiet")); self.list.append(&h);
+        let h = col(4, "msg"); h.append(&label(&t1("This is the start of #{}", c), "title-2")); let l = label(t("Links are only text. Nothing is contacted until you click."), "dim-label"); l.set_wrap(true); h.append(&l); self.list.append(&h);
         self.day.replace(String::new()); self.waiting.borrow_mut().clear();
         self.last.set(None); let here: Vec<Msg> = self.talk.borrow().iter().filter(|m| m.room as usize == self.at.get()).cloned().collect(); let from = here.len().saturating_sub(self.much.get()); h.set_visible(from == 0);
-        if from > 0 { let b = gtk::Button::with_label(t("Show earlier messages")); b.add_css_class("second"); b.set_halign(gtk::Align::Center); b.set_margin_top(14); let w = self.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.earlier() }); self.list.append(&b) } for m in &here[from..] { self.add(m, false) }
+        if from > 0 { let b = gtk::Button::with_label(t("Show earlier messages")); b.set_halign(gtk::Align::Center); b.set_margin_top(14); let w = self.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.earlier() }); self.list.append(&b) } for m in &here[from..] { self.add(m, false) }
         self.stick.set(true); let s = self.scroll.clone(); glib::idle_add_local_once(move || { let a = s.vadjustment(); a.set_value(a.upper()) });
     }
     /// Draws the channel once more, without moving.
@@ -162,17 +161,17 @@ impl Chat {
     fn add(self: &Rc<Self>, m: &Msg, alive: bool) {
         let date = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok(); let d = date.as_ref().and_then(|d| d.format("%F").ok()).map(|s| s.to_string()).unwrap_or_default(); let at = date.as_ref().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string()).unwrap_or_default();
         if *self.day.borrow() != d { let now = glib::DateTime::now_local().ok(); let is = |k: i32| now.as_ref().and_then(|n| n.add_days(k).ok()).and_then(|n| n.format("%F").ok()).is_some_and(|n| n == d.as_str()); let s = if is(0) { t("Today").to_string() } else if is(-1) { t("Yesterday").to_string() } else { date.as_ref().and_then(|x| x.format("%e %B %Y").ok()).map(|s| s.trim().to_string()).unwrap_or_default() };
-            let day = row(12, "day"); for i in 0..3 { if i == 1 { day.append(&label(&s, "")) } else { let l = gtk::Separator::new(gtk::Orientation::Horizontal); l.set_hexpand(true); l.set_valign(gtk::Align::Center); day.append(&l) } } self.list.append(&day); self.day.replace(d); self.last.set(None) }
+            let day = row(12, "day dim-label caption-heading"); for i in 0..3 { if i == 1 { day.append(&label(&s, "")) } else { let l = gtk::Separator::new(gtk::Orientation::Horizontal); l.set_hexpand(true); l.set_valign(gtk::Align::Center); day.append(&l) } } self.list.append(&day); self.day.replace(d); self.last.set(None) }
         let first = self.last.replace(Some(m.who)) != Some(m.who) || m.answers.is_some(); let (n, c) = self.name(m.who);
         let out = col(3, "msg"); if first { out.add_css_class("first") }
         if let Some(q) = m.answers.and_then(|i| self.find(i)) {
-            let r = row(7, "quote"); let hook = row(0, "hook"); hook.set_size_request(24, 9); hook.set_valign(gtk::Align::End); r.append(&hook); let (qn, qc) = self.name(q.who); r.append(&Face::new(16, &qn, qc)); r.append(&label(&qn, "who"));
+            let r = row(7, "quote dim-label"); let hook = row(0, "hook"); hook.set_size_request(24, 9); hook.set_valign(gtk::Align::End); r.append(&hook); let (qn, qc) = self.name(q.who); r.append(&Face::new(16, &qn, qc)); r.append(&label(&qn, "heading"));
             let l = label(&says(&q), ""); l.set_ellipsize(gtk::pango::EllipsizeMode::End); r.append(&l); r.set_cursor_from_name(Some("pointer")); let g = gtk::GestureClick::new(); let (w, id) = (self.me.clone(), q.id); g.connect_released(move |_, _, _, _| if let Some(c) = w.upgrade() { c.to(id) }); r.add_controller(g); out.append(&r);
         }
         let r = row(13, ""); let v = col(1, ""); v.set_hexpand(true); let mut when = None;
         if first {
-            let f = Face::new(40, &n, c); f.set_valign(gtk::Align::Start); r.append(&f); let h = row(9, ""); let who = label(&n, "who"); h.append(&who); let w = label(&at, "when"); w.set_valign(gtk::Align::Baseline); h.append(&w); v.append(&h);
-        } else { let g = label(&at, "when side"); g.set_width_request(40); g.set_xalign(0.5); g.set_valign(gtk::Align::Center); r.append(&g); when = Some(g) }
+            let f = Face::new(40, &n, c); f.set_valign(gtk::Align::Start); r.append(&f); let h = row(9, ""); let who = label(&n, "heading"); h.append(&who); let w = label(&at, "dim-label caption"); w.set_valign(gtk::Align::Baseline); h.append(&w); v.append(&h);
+        } else { let g = label(&at, "dim-label caption side"); g.set_width_request(40); g.set_xalign(0.5); g.set_valign(gtk::Align::Center); r.append(&g); when = Some(g) }
         let b = label("", "body"); b.set_markup(&markup(&m.text)); b.set_wrap(true); b.set_wrap_mode(gtk::pango::WrapMode::WordChar); b.set_selectable(true); b.set_focusable(false); if only_emoji(&m.text) { b.add_css_class("huge") } b.set_visible(m.file.is_none()); v.append(&b); if let Some(f) = &m.file { v.append(&self.shows(f)) }
         let likes = row(5, "likes"); v.append(&likes); r.append(&v); out.append(&r);
         let card = gtk::Overlay::new(); card.set_child(Some(&out)); if m.mine && m.nr > self.delivered.get() { card.add_css_class("wait") } let all = Motion::new(&card); self.list.append(&all);
@@ -243,7 +242,7 @@ impl Chat {
                 let (x, put, me) = (x.clone(), put.clone(), me.clone()); glib::spawn_future_local(async move { let Some(turn) = me.upgrade().map(|c| c.turn.clone()) else { return }; let _ = turn.1.recv().await; let t = gtk::gio::spawn_blocking(move || { let t = texture(&x); drop(x); tidy_up(); t }).await; let _ = turn.0.try_send(()); if let (Ok(Some(t)), Some(c)) = (t, me.upgrade()) { put(&t, false); { let mut p = c.pics.borrow_mut(); if weight(&p) > 64 << 20 { p.clear() } p.insert(h, t); } if c.stick.get() { c.down(260) } } }); }) }
             let w = self.me.clone(); b.connect_clicked(move |b| if let Some(c) = w.upgrade() { let (b, save) = (b.clone().upcast::<gtk::Widget>(), save.clone()); c.want(h, move |x| save(&b, x.clone())) }); return m.upcast();
         }
-        let r = row(12, "filecard"); r.set_halign(gtk::Align::Start); r.append(&gtk::Image::builder().icon_name("text-x-generic-symbolic").pixel_size(26).build()); let v = col(1, ""); let n = label(&f.name, "who"); n.set_ellipsize(gtk::pango::EllipsizeMode::Middle); n.set_max_width_chars(34); v.append(&n); v.append(&label(&size, "quiet")); r.append(&v); let b = icon("document-save-symbolic", t("Save")); r.append(&b);
+        let r = row(12, "card inner"); r.set_halign(gtk::Align::Start); r.append(&gtk::Image::builder().icon_name("text-x-generic-symbolic").pixel_size(26).build()); let v = col(1, ""); let n = label(&f.name, "heading"); n.set_ellipsize(gtk::pango::EllipsizeMode::Middle); n.set_max_width_chars(34); v.append(&n); v.append(&label(&size, "dim-label caption")); r.append(&v); let b = icon("document-save-symbolic", t("Save")); r.append(&b);
         let w = self.me.clone(); b.connect_clicked(move |b| if let Some(c) = w.upgrade() { b.set_sensitive(false); let (b, save) = (b.clone(), save.clone()); c.want(h, move |x| { b.set_sensitive(true); save(b.upcast_ref(), x.clone()) }) }); r.upcast()
     }
     pub fn types(&self, on: bool) { let n = self.typing.get() + 1; self.typing.set(n); if on { let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_secs(7), move || if let Some(c) = w.upgrade() && c.typing.get() == n { c.writers.borrow_mut().clear(); c.types(false) }); }      // somebody who stopped in the middle is not writing any more

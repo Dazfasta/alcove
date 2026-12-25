@@ -47,7 +47,7 @@ fn get(url: &str, to: &Path, most: u64, secret: bool, watch: impl Fn(u64)) -> Re
 /// Is there a newer one? Takes as long as the internet does, so not from the window's own thread. `dir` is for the note on its way.
 pub fn look(dir: &Path) -> Result<Option<String>, String> {
     let (from, secret) = place(); fs::create_dir_all(dir).map_err(|e| e.to_string())?; let f = dir.join("update.txt"); get(&format!("{from}/latest/download/update.txt"), &f, 8192, secret, |_| ())?;
-    let s = fs::read_to_string(&f).map_err(|e| e.to_string()); let _ = fs::remove_file(&f); let x = read(&s?, KEY, MINE).ok_or("the note is not signed by Alcove")?;
+    let s = fs::read_to_string(&f).map_err(|e| e.to_string()); let _ = fs::remove_file(&f); let _ = fs::remove_dir(dir); let x = read(&s?, KEY, MINE).ok_or("the note is not signed by Alcove")?;
     let new = number(&x.version) > number(VERSION); let v = new.then(|| x.version.clone()); *FOUND.lock().unwrap() = new.then_some(x); Ok(v)
 }
 /// How much of it has arrived, in percent.

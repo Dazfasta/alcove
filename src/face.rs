@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 mod imp {
     use super::*;
     #[derive(Default)]
-    pub struct Face { pub size: Cell<i32>, pub letter: RefCell<String>, pub color: Cell<(f32, f32, f32)>, pub level: Cell<f64>, pub want: Cell<f64>, pub tick: RefCell<Option<gtk::TickCallbackId>> }
+    pub struct Face { pub size: Cell<i32>, pub letter: RefCell<String>, pub color: Cell<(u32, u32)>, pub level: Cell<f64>, pub want: Cell<f64>, pub tick: RefCell<Option<gtk::TickCallbackId>> }
     #[glib::object_subclass]
     impl ObjectSubclass for Face { const NAME: &'static str = "AlcoveFace"; type Type = super::Face; type ParentType = gtk::Widget; }
     impl ObjectImpl for Face {}
@@ -24,12 +24,12 @@ mod imp {
                 disc(n / 2.0 + 2.0 + 4.5 * l, &gdk::RGBA::new(0.29, 0.87, 0.5, 0.22 * l.min(1.0)));
                 disc(n / 2.0 + 2.4 * (l * 2.5).min(1.0), &gdk::RGBA::new(0.29, 0.87, 0.5, (l * 3.0).min(1.0)));
             }
-            let (r, g, b) = self.color.get();
-            disc(n / 2.0 - if l > 0.01 { 0.6 } else { 0.0 }, &gdk::RGBA::new(r, g, b, 1.0));
+            let hue = |c: u32| gdk::RGBA::new((c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0, 1.0); let (top, low) = self.color.get(); let r = n / 2.0 - if l > 0.01 { 0.6 } else { 0.0 }; let b = graphene::Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
+            s.push_rounded_clip(&gsk::RoundedRect::from_rect(b, r)); s.append_linear_gradient(&b, &graphene::Point::new(cx, cy - r), &graphene::Point::new(cx, cy + r), &[gsk::ColorStop::new(0.0, hue(top)), gsk::ColorStop::new(1.0, hue(low))]); s.pop();
             let t = o.create_pango_layout(Some(&self.letter.borrow()));
             let mut f = gtk::pango::FontDescription::new(); f.set_weight(gtk::pango::Weight::Bold); f.set_absolute_size((n * 0.44) as f64 * gtk::pango::SCALE as f64); t.set_font_description(Some(&f));
             let (tw, th) = t.pixel_size();
-            s.save(); s.translate(&graphene::Point::new(cx - tw as f32 / 2.0, cy - th as f32 / 2.0)); s.append_layout(&t, &gdk::RGBA::new(0.06, 0.07, 0.1, 1.0)); s.restore();
+            s.save(); s.translate(&graphene::Point::new(cx - tw as f32 / 2.0, cy - th as f32 / 2.0)); s.append_layout(&t, &gdk::RGBA::WHITE); s.restore();
         }
     }
 
@@ -45,7 +45,7 @@ mod imp {
                 let w = ((self.phase.get() * 5.2 - i as f64 * 0.75).sin().max(0.0)) as f32;
                 let (r, x, y) = (2.6 + 0.6 * w, 5.0 + 10.0 * i as f32, 10.0 - 4.0 * w);
                 let b = graphene::Rect::new(x - r, y - r, r * 2.0, r * 2.0);
-                s.push_rounded_clip(&gsk::RoundedRect::from_rect(b, r)); s.append_color(&gdk::RGBA::new(0.75, 0.78, 0.88, 0.45 + 0.55 * w), &b); s.pop();
+                s.push_rounded_clip(&gsk::RoundedRect::from_rect(b, r)); s.append_color(&{ let mut c = self.obj().color(); c.set_alpha(0.4 + 0.5 * w); c }, &b); s.pop();
             }
         }
         fn map(&self) {
@@ -61,7 +61,7 @@ glib::wrapper! { pub struct Face(ObjectSubclass<imp::Face>) @extends gtk::Widget
 glib::wrapper! { pub struct Dots(ObjectSubclass<imp::Dots>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget; }
 
 impl Face {
-    pub fn new(size: i32, name: &str, color: (f32, f32, f32)) -> Self {
+    pub fn new(size: i32, name: &str, color: crate::kit::Color) -> Self {
         let f: Self = glib::Object::new(); let i = f.imp();
         i.size.set(size); i.color.set(color); i.letter.replace(name.chars().next().unwrap_or('?').to_uppercase().collect());
         f.set_valign(gtk::Align::Center); f.set_halign(gtk::Align::Center); f

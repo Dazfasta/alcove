@@ -29,7 +29,7 @@ public sealed partial class Main : Window
 
     public Main()
     {
-        Title = "Alcove"; SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt }; ExtendsContentIntoTitleBar = true; AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "alcove.ico"));
+        Title = "Alcove"; SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt }; ExtendsContentIntoTitleBar = true; AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall; Light(AppWindow.TitleBar); AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "alcove.ico"));
         ((OverlappedPresenter)AppWindow.Presenter).PreferredMinimumWidth = 760; ((OverlappedPresenter)AppWindow.Presenter).PreferredMinimumHeight = 520; Place();
         root.Background = B(Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported() ? 0x8C171A2Bu : 0xFF1A1D2Bu);          // a breath of blue over the glass. Windows 10 has no such glass: a calm colour instead
         chat = new Chat(this); call = new Call(this);
@@ -108,7 +108,7 @@ public sealed partial class Main : Window
         waitNote.Visibility = waiting != null ? Visibility.Visible : Visibility.Collapsed; waitRing.IsActive = waiting != null && active; begin.Content = T(waiting switch { null => "Add a friend", true => "Show the code", _ => "Show" }); roomName.Text = "# " + T(Rooms[at]);
         Look(); chat.Names();
     }
-    void Color_(int i) { i = Math.Clamp(i, 0, 4); var c = C(Colors_[i].Item2); Accent.Color = c; var r = Application.Current.Resources; foreach (var k in new[] { "SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight2", "SystemAccentColorLight3", "SystemAccentColorDark1", "SystemAccentColorDark2", "SystemAccentColorDark3" }) r[k] = c; foreach (var k in new[] { "AccentFillColorDefaultBrush", "AccentFillColorSecondaryBrush", "AccentFillColorTertiaryBrush", "AccentTextFillColorPrimaryBrush" }) if (r.TryGetValue(k, out var b) && b is SolidColorBrush s) s.Color = c; root.RequestedTheme = ElementTheme.Light; root.RequestedTheme = ElementTheme.Dark; }
+    void Color_(int i) { Tint(C(Colors_[Math.Clamp(i, 0, 4)].Item2)); root.RequestedTheme = ElementTheme.Light; root.RequestedTheme = ElementTheme.Dark; }
 
     // ---------------- what the engine has to tell
     static string S(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
