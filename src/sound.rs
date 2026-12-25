@@ -38,7 +38,7 @@ fn way_in(pipe: &gst::Pipeline, who: &Public, kind: u8, volume: f64) -> Option<g
 fn gone(pipe: &gst::Pipeline, mix: &gst::Element, name: &str) { if let Some(b) = pipe.by_name(name) { if let Some(p) = b.static_pad("src") && let Some(q) = p.peer() { let _ = p.unlink(&q); mix.release_request_pad(&q); } let _ = pipe.remove(&b); over(&b) } }
 pub struct Sound { air: Air, call: RefCell<Option<Line>>, song: RefCell<Option<Line>>, muted: Arc<AtomicBool>, sew: [Arc<Mutex<Sew>>; 2], show: RefCell<Option<Shared>>, tell: Heard, pub mic: RefCell<String>, pub out: RefCell<String>, trial: RefCell<Option<Line>>, loud: Arc<Mutex<Loud>>, ways: Ways, pub clean: Cell<bool>, folder: PathBuf, ringing: RefCell<Option<gst::Element>>, rings: RefCell<Option<(gst::Pipeline, Option<gst::bus::BusWatchGuard>)>> }
 #[derive(Clone, Debug, PartialEq)]
-pub struct App { pub name: String, pub what: String, serial: String }
+pub struct App { pub name: String, pub what: String, serial: String, pid: u32 }
 #[derive(Clone, Debug)]
 pub enum Play { File(PathBuf), App(App) }
 
@@ -134,7 +134,7 @@ impl Sound {
         let (pw, mw) = (pipe.downgrade(), mix.downgrade()); let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { if let gst::MessageView::Error(e) = m.view() { let mut o = e.src().cloned(); while let Some(x) = o { if x.name().starts_with("app-") { if let (Some(p), Some(m)) = (pw.upgrade(), mw.upgrade()) { gone(&p, &m, &x.name()) } break } o = x.parent() } } glib::ControlFlow::Continue }).map_err(|e| e.to_string())?;
         let l = Line { pipe, _watch: watch, far: true };
         self.sew[1].lock().unwrap().first = None; self.outlet(&l, SHOW); l.pipe.set_state(gst::State::Playing).map_err(|_| "no sound".to_string())?; let (tx, rx) = async_channel::unbounded(); let child = listen_for_apps(tx)?; let (pw, mw) = (l.pipe.downgrade(), mix.downgrade());
-        glib::spawn_future_local(async move { while let Ok((on, a)) = rx.recv().await { let (Some(pipe), Some(mix)) = (pw.upgrade(), mw.upgrade()) else { return }; let name = format!("app-{}", a.serial); if !on { gone(&pipe, &mix, &name); continue } if only.as_ref().is_some_and(|o| *o != a.name) || pipe.by_name(&name).is_some() { continue }
+        glib::spawn_future_local(async move { while let Ok((on, a)) = rx.recv().await { let (Some(pipe), Some(mix)) = (pw.upgrade(), mw.upgrade()) else { return }; let name = format!("app-{}", a.serial); if !on { gone(&pipe, &mix, &name); continue } if only.as_ref().is_some_and(|o| match o.strip_prefix("pid:").and_then(|g| g.parse().ok()) { Some(g) => !crate::games::within(a.pid, g), None => *o != a.name }) || pipe.by_name(&name).is_some() { continue }
             let s = format!("pipewiresrc target-object=\"{}\" do-timestamp=true client-name=Alcove stream-properties=\"props,node.dont-reconnect=true,node.dont-fallback=true,node.dont-move=true,media.role=Music\" ! queue ! audioconvert ! audioresample ! capsfilter caps=audio/x-raw,rate=48000,channels=2", a.serial);
             match gst::parse::bin_from_description(&s, true) { Err(e) => eprintln!("alcove: the sound of {}: {e}", a.name), Ok(b) => { b.set_property("name", &name); if pipe.add(&b).is_ok() && b.link(&mix).is_ok() { begin(&b) } } } } });
         self.show.replace(Some(Shared { _line: l, child })); Ok(())
@@ -161,7 +161,7 @@ fn listen_for_apps(tx: async_channel::Sender<(bool, App)>) -> Result<std::proces
 }
 /// Microphones and speakers: (kind, what the system calls it, what people call it).
 pub fn devices() -> Vec<(String, String, String)> { let Ok(o) = std::process::Command::new("pw-dump").output() else { return vec![] }; let Ok(serde_json::Value::Array(all)) = serde_json::from_slice(&o.stdout) else { return vec![] }; all.iter().filter_map(|n| { let p = &n["info"]["props"]; let g = |k: &str| p[k].as_str().unwrap_or("").to_string(); let c = g("media.class"); (c == "Audio/Source" || c == "Audio/Sink").then(|| { let d = g("node.description"); (c, g("node.name"), if d.is_empty() { g("node.name") } else { d }) }) }).collect() }
-fn app(n: &serde_json::Value) -> Option<App> { let p = &n["info"]["props"]; let g = |k: &str| p[k].as_str().unwrap_or("").to_string(); if g("media.class") != "Stream/Output/Audio" { return None } let name = [g("application.name"), g("node.name")].into_iter().find(|s| !s.is_empty()).filter(|n| n != "Alcove")?; Some(App { name, what: g("media.name"), serial: p["object.serial"].as_u64().map(|x| x.to_string()).unwrap_or_else(|| g("object.serial")) }) }
+fn app(n: &serde_json::Value) -> Option<App> { let p = &n["info"]["props"]; let g = |k: &str| p[k].as_str().unwrap_or("").to_string(); if g("media.class") != "Stream/Output/Audio" { return None } let name = [g("application.name"), g("node.name")].into_iter().find(|s| !s.is_empty()).filter(|n| n != "Alcove")?; let pid = p["application.process.id"].as_u64().or_else(|| g("application.process.id").parse().ok()).unwrap_or(0) as u32; Some(App { name, pid, what: g("media.name"), serial: p["object.serial"].as_u64().map(|x| x.to_string()).unwrap_or_else(|| g("object.serial")) }) }
 
 /// What is playing on this computer right now.
 pub fn apps() -> Vec<App> {

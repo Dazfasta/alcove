@@ -11,8 +11,11 @@ type Dict = HashMap<String, glib::Variant>;
 fn opts(v: &[(&str, glib::Variant)]) -> glib::Variant { let d = glib::VariantDict::new(None); for (k, x) in v { d.insert_value(k, x) } d.end() }
 
 /// What was picked in the system's dialog. The picture comes through a door only the system can open, and closes with it.
-pub struct Picked { bus: gio::DBusConnection, session: String, node: u32 }
-impl Drop for Picked { fn drop(&mut self) { self.bus.call(Some(PORTAL), &self.session, "org.freedesktop.portal.Session", "Close", None, None, gio::DBusCallFlags::NONE, 2000, gio::Cancellable::NONE, |_| ()); } }
+pub struct Picked { bus: gio::DBusConnection, session: String, node: u32, /// Asked of GNOME itself, for a game whose window is known: no dialog.
+    direct: bool, /// Lets the same window be picked again without asking, when it was asked for.
+    pub token: Option<String> }
+impl Picked { fn owner(&self) -> (&'static str, &'static str, &'static str) { if self.direct { (MUTTER, "org.gnome.Mutter.ScreenCast.Session", "Stop") } else { (PORTAL, "org.freedesktop.portal.Session", "Close") } } }
+impl Drop for Picked { fn drop(&mut self) { let (who, face, end) = self.owner(); self.bus.call(Some(who), &self.session, face, end, None, None, gio::DBusCallFlags::NONE, 2000, gio::Cancellable::NONE, |_| ()); } }
 /// Asks one thing of the portal and waits for the answer. None: the person said no.
 async fn ask(bus: &gio::DBusConnection, method: &str, args: impl Fn(&str) -> glib::Variant) -> Result<Option<Dict>, String> {
     thread_local! { static NR: Cell<u32> = const { Cell::new(0) }; } let token = format!("alcove{}_{}", std::process::id(), NR.replace(NR.get() + 1)); let me = bus.unique_name().ok_or("no bus name")?.trim_start_matches(':').replace('.', "_"); let path = format!("{DESK}/request/{me}/{token}"); let (tx, rx) = async_channel::bounded(1);
@@ -20,24 +23,37 @@ async fn ask(bus: &gio::DBusConnection, method: &str, args: impl Fn(&str) -> gli
     bus.call_future(Some(PORTAL), DESK, CAST, method, Some(&args(&token)), None, gio::DBusCallFlags::NONE, -1).await.map_err(|e| e.to_string())?; let r = rx.recv().await.map_err(|e| e.to_string())?; drop(sub);
     let (code, d) = r.get::<(u32, Dict)>().ok_or("a strange answer")?; Ok((code == 0).then_some(d))
 }
+const MUTTER: &str = "org.gnome.Mutter.ScreenCast";
+/// The window of a game, without any dialog. Alcove's little GNOME extension says which window it is, and GNOME gives its
+/// picture. None: no GNOME, no extension, or no window; then the system's dialog is used instead.
+pub async fn of_game(processes: Vec<u32>, kind: &str) -> Option<Picked> {
+    let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?; let call = async |who: &str, at: &str, face: &str, what: &str, args: Option<glib::Variant>| bus.call_future(Some(who), at, face, what, args.as_ref(), None, gio::DBusCallFlags::NONE, 4000).await.inspect_err(|e| eprintln!("alcove: {what}: {e}")).ok();
+    let path = |v: glib::Variant| v.child_value(0).str().map(str::to_string);
+    let window = call("org.gnome.Shell", "/io/github/dazfasta/Alcove/Windows", "io.github.dazfasta.Alcove.Windows", "Of", Some((processes, kind).to_variant())).await?.child_value(0).get::<u64>().filter(|w| *w > 0)?;
+    let session = path(call(MUTTER, "/org/gnome/Mutter/ScreenCast", MUTTER, "CreateSession", Some(glib::Variant::tuple_from_iter([opts(&[])]))).await?)?; let mut p = Picked { bus: bus.clone(), session: session.clone(), node: 0, direct: true, token: None };
+    let stream = path(call(MUTTER, &session, "org.gnome.Mutter.ScreenCast.Session", "RecordWindow", Some(glib::Variant::tuple_from_iter([opts(&[("window-id", window.to_variant()), ("cursor-mode", 1u32.to_variant())])]))).await?)?;
+    let (tx, rx) = async_channel::bounded(1); let _sub = bus.subscribe_to_signal(Some(MUTTER), Some("org.gnome.Mutter.ScreenCast.Stream"), Some("PipeWireStreamAdded"), Some(&stream), None, gio::DBusSignalFlags::NONE, move |s| { let _ = tx.try_send(s.parameters.child_value(0).get::<u32>().unwrap_or(0)); });
+    call(MUTTER, &session, "org.gnome.Mutter.ScreenCast.Session", "Start", None).await?;
+    p.node = glib::future_with_timeout(Duration::from_secs(4), rx.recv()).await.ok()?.ok().filter(|n| *n > 0)?; Some(p)
+}
 /// The system's own dialog: which screen, or which window?
-pub async fn pick() -> Result<Option<Picked>, String> {
+pub async fn pick(again: Option<Option<String>>) -> Result<Option<Picked>, String> {
     let bus = gio::bus_get_future(gio::BusType::Session).await.map_err(|e| e.to_string())?; let s = |x: &str| x.to_variant(); let path = |p: &str| glib::variant::ObjectPath::try_from(p.to_string()).expect("a path").to_variant();
-    let Some(d) = ask(&bus, "CreateSession", |k| glib::Variant::tuple_from_iter([opts(&[("handle_token", s(k)), ("session_handle_token", s(k))])])).await? else { return Ok(None) }; let session = d.get("session_handle").and_then(|v| v.str().map(str::to_string)).ok_or("no session")?; let mut p = Picked { bus: bus.clone(), session: session.clone(), node: 0 };
-    let Some(_) = ask(&bus, "SelectSources", |k| glib::Variant::tuple_from_iter([path(&session), opts(&[("handle_token", s(k)), ("types", 3u32.to_variant()), ("cursor_mode", 2u32.to_variant()), ("multiple", false.to_variant())])])).await? else { return Ok(None) };
+    let Some(d) = ask(&bus, "CreateSession", |k| glib::Variant::tuple_from_iter([opts(&[("handle_token", s(k)), ("session_handle_token", s(k))])])).await? else { return Ok(None) }; let session = d.get("session_handle").and_then(|v| v.str().map(str::to_string)).ok_or("no session")?; let mut p = Picked { bus: bus.clone(), session: session.clone(), node: 0, direct: false, token: None };
+    let Some(_) = ask(&bus, "SelectSources", |k| { let mut o = vec![("handle_token", s(k)), ("types", 3u32.to_variant()), ("cursor_mode", 2u32.to_variant()), ("multiple", false.to_variant())]; if let Some(a) = &again { o.push(("persist_mode", 2u32.to_variant())); if let Some(t) = a { o.push(("restore_token", s(t))) } } glib::Variant::tuple_from_iter([path(&session), opts(&o)]) }).await? else { return Ok(None) };
     #[cfg(feature = "film")] if std::env::var_os("ALCOVE_DRY").is_some() { return Err("everything up to the dialog is fine".into()) }
     let Some(d) = ask(&bus, "Start", |k| glib::Variant::tuple_from_iter([path(&session), s(""), opts(&[("handle_token", s(k))])])).await? else { return Ok(None) };
-    p.node = d.get("streams").filter(|v| v.n_children() > 0).and_then(|v| v.child_value(0).child_value(0).get::<u32>()).ok_or("no picture")?; Ok(Some(p))
+    p.node = d.get("streams").filter(|v| v.n_children() > 0).and_then(|v| v.child_value(0).child_value(0).get::<u32>()).ok_or("no picture")?; p.token = d.get("restore_token").and_then(|v| v.str().map(str::to_string)); Ok(Some(p))
 }
 impl Picked {
     /// For tests: a hidden screen, without the dialog.
-    pub fn test(node: u32) -> Self { Picked { bus: gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).expect("a bus"), session: "/none".into(), node } }
+    pub fn test(node: u32) -> Self { Picked { bus: gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).expect("a bus"), session: "/none".into(), node, direct: false, token: None } }
     async fn door(&self) -> Result<Option<OwnedFd>, String> {
-        if self.session == "/none" { return Ok(None) } let a = glib::Variant::tuple_from_iter([glib::variant::ObjectPath::try_from(self.session.clone()).expect("a path").to_variant(), opts(&[])]);
+        if self.direct || self.session == "/none" { return Ok(None) } let a = glib::Variant::tuple_from_iter([glib::variant::ObjectPath::try_from(self.session.clone()).expect("a path").to_variant(), opts(&[])]);
         let (_, l) = self.bus.call_with_unix_fd_list_future(Some(PORTAL), DESK, CAST, "OpenPipeWireRemote", Some(&a), None, gio::DBusCallFlags::NONE, 5000, None::<&gio::UnixFDList>).await.map_err(|e| e.to_string())?; let l = l.ok_or("no door")?; Ok(Some(l.get(0).map_err(|e| e.to_string())?))
     }
     /// Calls back when the system, or the person at the top of the screen, stops the sharing.
-    pub fn when_closed(&self, f: impl Fn() + 'static) -> gio::SignalSubscription { self.bus.subscribe_to_signal(Some(PORTAL), Some("org.freedesktop.portal.Session"), Some("Closed"), Some(&self.session), None, gio::DBusSignalFlags::NONE, move |_| f()) }
+    pub fn when_closed(&self, f: impl Fn() + 'static) -> gio::SignalSubscription { let (who, face, _) = self.owner(); self.bus.subscribe_to_signal(Some(who), Some(face), Some("Closed"), Some(&self.session), None, gio::DBusSignalFlags::NONE, move |_| f()) }
 }
 
 /// One way to pack pictures: the element, what comes before it, how it is set, and how its bitrate is counted.

@@ -19,6 +19,7 @@ class Stage
 {
     [DllImport("alcove_engine")] static extern int alcove_show(IntPtr item, int height, int fps, int sound);
     [DllImport("alcove_engine")] static extern IntPtr alcove_sheet();
+    [DllImport("alcove_engine")] static extern int alcove_game(IntPtr window, uint pid, int height, int fps, int sound);
     [ComImport, Guid("63AAD0B8-7C24-40FF-85A8-640D944CC325"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ISwapChainPanelNative { [PreserveSig] int SetSwapChain(IntPtr chain); }
     static readonly int[] Heights = { 9999, 1440, 1080, 720 }; static readonly int[] Rates = { 30, 60, 100 }; static readonly int[] KeptRate = { 1, 0, 2 }; /* 0 has meant 60 since the first version */
     readonly Main win; readonly Call call; public readonly Grid All = new(); readonly Border bar, frame; readonly SwapChainPanel panel = new() { FlowDirection = FlowDirection.LeftToRight }; readonly TextBlock barText = Text(""), tag = Text("", 12.5, true); readonly Button watch, full; readonly Border glassTop, glassRight, glass; readonly TextBlock qualityTag = Text("", 13, true); readonly Slider volume; readonly ComboBox quality; readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromSeconds(1) }, rest = new() { Interval = TimeSpan.FromSeconds(2.6) };
@@ -81,14 +82,31 @@ class Stage
     void Change() { int[] k; try { k = File.ReadAllText(Kept).Split(' ').Select(int.Parse).ToArray(); } catch { k = new[] { 0, 0, 0 }; } Pick(Heights[Math.Clamp(k.ElementAtOrDefault(0), 0, 3)], Rates[KeptRate[Math.Clamp(k.ElementAtOrDefault(1), 0, 2)]], k.ElementAtOrDefault(2) == 0, true); }
     async void Pick(int h, int fps, bool sound, bool change = false) { try { if (!GraphicsCaptureSession.IsSupported()) { win.Wrong("Your desktop cannot share the screen"); return; } var p = new GraphicsCapturePicker(); WinRT.Interop.InitializeWithWindow.Initialize(p, WinRT.Interop.WindowNative.GetWindowHandle(win)); var i = await p.PickSingleItemAsync(); if (i != null) { var item = ((IWinRTObject)i).NativeObject.ThisPtr; if (!change) Begin(item, h, fps, sound); else if (Mine && alcove_show(item, h, fps, sound ? 1 : 0) != 0) win.Wrong("Your desktop cannot share the screen"); } GC.KeepAlive(i); } catch (Exception e) { win.Wrong(e.Message); } }
     public async void Begin(IntPtr item, int h, int fps, bool sound) { if (alcove_show(item, h, fps, sound ? 1 : 0) != 0) { win.Wrong("Your desktop cannot share the screen"); return; } if (!call.Inside && !await call.JoinNow()) { Engine.Do("hide"); return; } Mine = true; viewers.Clear(); Engine.Do("show", ("height", h), ("fps", fps), ("sound", sound)); Draw(); call.Tone("live"); }
+    public (string, bool) PeekSays(string who)
+    {
+        var m = win.Of(who); var title = m.ShowHeight is > 0 and <= 2160 ? $"{m.Name_} · {m.ShowHeight}p {m.ShowFps} FPS" : m.ShowFps > 0 ? $"{m.Name_} · {m.ShowFps} FPS" : T("{} is streaming", m.Name_); return (title, Watching != who);
+    }
+    /// <summary>One press: the game's window, only the game's sound, and the quality from last time.</summary>
+    public async void Game(Games.Game g)
+    {
+        if (g == null || Mine) return; int[] k; try { k = File.ReadAllText(Kept).Split(' ').Select(int.Parse).ToArray(); } catch { k = new[] { 0, 0, 0 }; }
+        int h = Heights[Math.Clamp(k.ElementAtOrDefault(0), 0, 3)], fps = Rates[KeptRate[Math.Clamp(k.ElementAtOrDefault(1), 0, 2)]]; bool sound = k.ElementAtOrDefault(2) == 0;
+        if (alcove_game(g.Window, g.Pid, h, fps, sound ? 1 : 0) != 0) { win.Wrong("Your desktop cannot share the screen"); return; } if (!call.Inside && !await call.JoinNow()) { Engine.Do("hide"); return; } Mine = true; viewers.Clear(); Engine.Do("show", ("height", h), ("fps", fps), ("sound", sound)); Draw(); call.ShowGame(); call.Tone("live");
+    }
+    /// <summary>The newest picture of my stream, for a friend who rests the mouse on LIVE.</summary>
+    public async void Send(string who)
+    {
+        if (!Mine || last == null) return; var b = await Games.Pack(Windows.Graphics.Imaging.BitmapEncoder.JpegEncoderId, last, lastW, lastH); if (b.Length > 0) Engine.Do(b, "peeked", ("who", who));
+    }
+    byte[] last; int lastW, lastH;
     /// <summary>I see what the others see, small, from the first moment.</summary>
     public void Peek(int w, int h, byte[] b)
     {
         if (!Mine || b == null || b.Length < w * h * 4) return; if (sheet == null || sheet.PixelWidth != w || sheet.PixelHeight != h) { sheet = new(w, h); peek.Source = sheet; }
-        using (var s = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(sheet.PixelBuffer)) s.Write(b, 0, w * h * 4); sheet.Invalidate(); if (PeekBox.Visibility != Visibility.Visible) { PeekBox.Visibility = Visibility.Visible; Arrive(PeekBox, 60); }
+        using (var s = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(sheet.PixelBuffer)) s.Write(b, 0, w * h * 4); sheet.Invalidate(); last = b; lastW = w; lastH = h; if (PeekBox.Visibility != Visibility.Visible) { PeekBox.Visibility = Visibility.Visible; Arrive(PeekBox, 60); }
     }
     public void FilmChange() { if (Mine) alcove_show(IntPtr.Zero, 9999, 60, 0); }
-    public void StopMine() { if (!Mine) return; MineBox.Visibility = PeekBox.Visibility = Visibility.Collapsed; peek.Source = null; sheet = null; Mine = false; viewers.Clear(); Engine.Do("hide"); Engine.Do("show", ("height", null)); Draw(); if (call.Inside) call.Tone("unlive"); }
+    public void StopMine() { if (!Mine) return; MineBox.Visibility = PeekBox.Visibility = Visibility.Collapsed; peek.Source = null; sheet = null; last = null; Mine = false; viewers.Clear(); Engine.Do("hide"); Engine.Do("show", ("height", null)); Draw(); if (call.Inside) call.Tone("unlive"); }
     public void Draw()
     {
         // the bar offers the first stream; the others can be chosen beside their names
@@ -101,7 +119,7 @@ class Stage
         switch (what)
         {
             case "speaks": { var m = win.Of(e.GetProperty("who").GetString()); if (m != null) m.Level = e.GetProperty("level").GetInt32(); Draw(); return true; }
-            case "show": { var m = win.Of(e.GetProperty("who").GetString()); if (m == null) return true; bool was = m.Shows; m.Shows = e.GetProperty("show").ValueKind == JsonValueKind.Object; if (m.Shows) m.ShowFps = e.GetProperty("show").GetProperty("fps").GetInt32(); if (!m.Shows && Watching == m.Who) Look(null); if (call.Inside && m.Shows != was) call.Tone(m.Shows ? "live" : "unlive"); if (m.Shows && !was && !win.active) win.Notify(m.Who, "Is streaming"); Draw(); return true; }
+            case "show": { var m = win.Of(e.GetProperty("who").GetString()); if (m == null) return true; bool was = m.Shows; m.Shows = e.GetProperty("show").ValueKind == JsonValueKind.Object; if (m.Shows) { m.ShowFps = e.GetProperty("show").GetProperty("fps").GetInt32(); m.ShowHeight = e.GetProperty("show").GetProperty("height").GetInt32(); } if (!m.Shows && Watching == m.Who) Look(null); if (call.Inside && m.Shows != was) call.Tone(m.Shows ? "live" : "unlive"); if (m.Shows && !was && !win.active) win.Notify(m.Who, "Is streaming"); Draw(); return true; }
             case "watch": var old = viewers; viewers = e.GetProperty("all").EnumerateArray().Select(x => x.GetString()).ToList(); if (Mine) { if (viewers.Except(old).Any()) call.Tone("seen"); else if (old.Except(viewers).Any()) call.Tone("unseen"); } Draw(); return true;
             case "surface": if (Watching != null) Sheet_(); return true;
             case "showway": Way = e.GetProperty("name").GetString() + " " + e.GetProperty("height").GetInt32() + "p" + e.GetProperty("fps").GetInt32(); return true;

@@ -1,7 +1,9 @@
 mod chat;
 mod face;
+mod games;
 mod hush;
 mod kit;
+mod peek;
 mod motion;
 mod renew;
 mod ring;

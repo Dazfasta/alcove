@@ -1,0 +1,89 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.FileProperties;
+using Windows.Storage.Streams;
+namespace Alcove;
+
+/// <summary>Is a game running? A game is what lies in a Steam library, or what Windows itself counts as a game (the list
+/// the Game Bar uses). Only programs with a window are looked at, and nothing of it leaves this computer.</summary>
+static class Games
+{
+    public record Game(string Name, string Exe, IntPtr Window, uint Pid);
+    delegate bool Each(IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr w, uint what);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr w);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, uint flags, StringBuilder name, ref uint size);
+    static readonly Dictionary<uint, string> paths = new(); static HashSet<string> known = new(StringComparer.OrdinalIgnoreCase); static DateTime read;
+    static string Path_(uint pid)
+    {
+        if (paths.TryGetValue(pid, out var p)) return p; var h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return paths[pid] = "";
+        var b = new StringBuilder(1024); uint n = 1024; var ok = QueryFullProcessImageNameW(h, 0, b, ref n); CloseHandle(h); return paths[pid] = ok ? b.ToString() : "";
+    }
+    static void Known()
+    {
+        if (DateTime.UtcNow - read < TimeSpan.FromMinutes(1)) return; read = DateTime.UtcNow; paths.Clear(); var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try { using var k = Registry.CurrentUser.OpenSubKey(@"System\GameConfigStore\Children"); foreach (var n in k?.GetSubKeyNames() ?? Array.Empty<string>()) { using var c = k.OpenSubKey(n); if (c?.GetValue("MatchedExeFullPath") is string s) all.Add(s); } } catch { }
+        known = all;
+    }
+    static string Name(string exe)
+    {
+        var m = Regex.Match(exe, @"^(.*\\steamapps)\\common\\([^\\]+)\\", RegexOptions.IgnoreCase);
+        if (m.Success) try
+        {
+            foreach (var f in Directory.GetFiles(m.Groups[1].Value, "appmanifest_*.acf"))
+            {
+                var t = File.ReadAllText(f); if (!string.Equals(Regex.Match(t, "\"installdir\"\\s+\"([^\"]*)\"").Groups[1].Value, m.Groups[2].Value, StringComparison.OrdinalIgnoreCase)) continue;
+                var n = Regex.Match(t, "\"name\"\\s+\"([^\"]*)\"").Groups[1].Value; return n.StartsWith("Steam") ? null : n;
+            }
+            return null;
+        }
+        catch { return null; }
+        if (!known.Contains(exe)) return null;
+        try { var v = FileVersionInfo.GetVersionInfo(exe); foreach (var s in new[] { v.ProductName, v.FileDescription }) if (!string.IsNullOrWhiteSpace(s)) return s.Trim(); } catch { }
+        return Path.GetFileNameWithoutExtension(exe);
+    }
+    public static Game Running()
+    {
+        if (Environment.GetEnvironmentVariable("ALCOVE_GAME") is string test && test.Length > 0) { var p = test.Split('|'); return File.Exists(p[0]) ? new Game(p[1], p.Length > 2 ? p[2] : p[0], IntPtr.Zero, 0) : null; }
+        Known(); Game found = null; var me = (uint)Environment.ProcessId;
+        EnumWindows((w, _) =>
+        {
+            if (!IsWindowVisible(w) || GetWindow(w, 4) != IntPtr.Zero || GetWindowTextLength(w) == 0) return true; GetWindowThreadProcessId(w, out var pid); if (pid == me) return true;
+            var exe = Path_(pid); if (exe.Length == 0 || Name(exe) is not string name) return true; found = new Game(name, exe, w, pid); return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    /// <summary>The game's own icon, small enough to send. Empty when Windows will not say.</summary>
+    public static async Task<byte[]> Picture(string exe)
+    {
+        try
+        {
+            var f = await StorageFile.GetFileFromPathAsync(exe); using var t = await f.GetThumbnailAsync(ThumbnailMode.SingleItem, 64); var d = await BitmapDecoder.CreateAsync(t);
+            var px = await d.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, new BitmapTransform { ScaledWidth = 64, ScaledHeight = 64, InterpolationMode = BitmapInterpolationMode.Fant }, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            return await Pack(BitmapEncoder.PngEncoderId, px.DetachPixelData(), 64, 64);
+        }
+        catch { return Array.Empty<byte>(); }
+    }
+    /// <summary>Pixels to a picture file in memory.</summary>
+    public static async Task<byte[]> Pack(Guid kind, byte[] bgra, int w, int h, int most = 320)
+    {
+        using var s = new InMemoryRandomAccessStream(); var e = await BitmapEncoder.CreateAsync(kind, s);
+        e.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)w, (uint)h, 96, 96, bgra);
+        var k = Math.Min(1.0, (double)most / w); if (k < 1) { e.BitmapTransform.ScaledWidth = (uint)(w * k); e.BitmapTransform.ScaledHeight = (uint)(h * k); e.BitmapTransform.InterpolationMode = BitmapInterpolationMode.Fant; }
+        await e.FlushAsync(); if (s.Size > 48 << 10) return Array.Empty<byte>(); var b = new byte[s.Size]; s.Seek(0); using var r = new DataReader(s.GetInputStreamAt(0)); await r.LoadAsync((uint)s.Size); r.ReadBytes(b); return b;
+    }
+}

@@ -19,6 +19,12 @@ pub unsafe fn show(item: *mut c_void, height: u32, fps: u32) -> bool {
     hide(); let item = if item.is_null() { let g = || -> Result<GraphicsCaptureItem> { unsafe { factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)) } }; g().ok() } else { unsafe { windows::core::IUnknown::from_raw_borrowed(&item) }.and_then(|u| u.cast().ok()) }; let Some(item) = item else { return false };
     let era = ERA.fetch_add(1, Relaxed) + 1; let _ = item.Closed(&TypedEventHandler::new(move |_, _| { if ERA.load(Relaxed) == era { tell(json!({ "is": "showclosed" }), &[]) } Ok(()) })); let (tx, rx) = mpsc::channel(); *PEEK.lock().unwrap() = Some(tx); let i2 = item.clone(); let _ = std::thread::Builder::new().name("peek".into()).spawn(move || { let _ = peek(i2, &rx); }); *MINE.lock().unwrap() = Some(Mine { item, height: height.clamp(240, 9999), fps: fps.clamp(5, 100), go: None }); true
 }
+/// The window of one program. 0 is the main screen (for tests).
+pub fn window(at: isize, height: u32, fps: u32) -> bool {
+    if at == 0 { return unsafe { show(std::ptr::null_mut(), height, fps) } }
+    let item = || -> Result<GraphicsCaptureItem> { unsafe { factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForWindow(windows::Win32::Foundation::HWND(at as *mut c_void)) } };
+    item().is_ok_and(|i| unsafe { show(i.as_raw(), height, fps) })
+}
 pub fn hide() { PEEK.lock().unwrap().take(); rest(); *MINE.lock().unwrap() = None }
 /// The friend looks away.
 pub fn rest() { if let Some(m) = &mut *MINE.lock().unwrap() { m.go = None } if let Some(f) = film() { f.clear() } }

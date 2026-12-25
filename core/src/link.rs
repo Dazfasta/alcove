@@ -9,10 +9,10 @@ use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, Signatu
 use std::{net::SocketAddr, sync::{Arc, Mutex, RwLock}, time::{Duration, Instant}};
 use tokio::{sync::mpsc, task::JoinSet, time::{sleep, timeout}};
 
-/// What we speak, best first. `alcove/1` only had the chat, `alcove/2` also voice, `alcove/3` streams, `alcove/4` more than two, and `alcove/5` can ring.
-const TALK: [&[u8]; 5] = [b"alcove/5", b"alcove/4", b"alcove/3", b"alcove/2", b"alcove/1"];
+/// What we speak, best first. `alcove/1` only had the chat, `alcove/2` also voice, `alcove/3` streams, `alcove/4` more than two, `alcove/5` can ring, and `alcove/6` says what game is played and shows a small picture of a stream.
+const TALK: [&[u8]; 6] = [b"alcove/6", b"alcove/5", b"alcove/4", b"alcove/3", b"alcove/2", b"alcove/1"];
 /// How much the friend's Alcove knows: 1 the chat, 2 voice, 3 streams, 4 more than two.
-pub fn speaks(c: &Connection) -> u8 { c.handshake_data().and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok()).and_then(|d| d.protocol).and_then(|p| TALK.iter().position(|t| *t == p)).map_or(1, |i| 5 - i as u8) }
+pub fn speaks(c: &Connection) -> u8 { c.handshake_data().and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok()).and_then(|d| d.protocol).and_then(|p| TALK.iter().position(|t| *t == p)).map_or(1, |i| 6 - i as u8) }
 const HEAD: [u8; 12] = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];      // what comes before an Ed25519 key
 
 /// Whose keys we accept. Everybody else is turned away before a single word is said.

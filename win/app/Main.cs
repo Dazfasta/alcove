@@ -48,7 +48,7 @@ public sealed partial class Main : Window
         chans.SelectedIndex = 0; chans.SelectionChanged += (s, e) => { if (chans.SelectedIndex >= 0) Go(chans.SelectedIndex); };
         var mid = Col(0, Text(T("Channels"), 12.5, true, Quiet).Pad(12, 18, 0, 6), chans, Text(T("Voice"), 12.5, true, Quiet).Pad(12, 18, 0, 6), call.Lounge); side.Children.Add(new ScrollViewer { Content = mid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.At(0, 1));
         var meRow = Cols(Auto, Star, Auto); meRow.Children.Add(meFace); meRow.Children.Add(meName.At(1).Pad(11)); meRow.Children.Add(Bare("\uE713", T("Settings"), Settings).At(2));
-        side.Children.Add(new Border { CornerRadius = new CornerRadius(8), Background = B(0x0DFFFFFF), BorderBrush = B(0x12FFFFFF), BorderThickness = new Thickness(1), Padding = new Thickness(12), Child = Col(0, call.Card, meRow) }.At(0, 2));
+        side.Children.Add(Col(0, call.GameBox, new Border { CornerRadius = new CornerRadius(8), Background = B(0x0DFFFFFF), BorderBrush = B(0x12FFFFFF), BorderThickness = new Thickness(1), Padding = new Thickness(12), Child = Col(0, call.Card, meRow) }).At(0, 2));
 
         // ---- the conversation
         var lr = Row(6, Icon("\uE72E", 12), lockText); lockB = new Button { Content = lr, CornerRadius = new CornerRadius(14), Padding = new Thickness(11, 4, 13, 4), Background = B(0x184ADE80), BorderBrush = B(0x224ADE80), Foreground = B(0xFF93EFB4) }; lockB.Click += (s, e) => { var m = Here.FirstOrDefault(m => !m.Compared) ?? Here.FirstOrDefault(); if (m != null) Ask(m.Who); };
@@ -74,7 +74,7 @@ public sealed partial class Main : Window
     internal string Me_ => me == "" ? T("You") : me; readonly StackPanel folks = new() { Spacing = 2 }; internal readonly List<Mate> Mates = new();
     /// <summary>The others in the room, whether they are here right now or not.</summary>
     internal IEnumerable<Mate> Here => Mates.Where(m => !m.Gone); internal Mate Of(string who) => Mates.Find(m => m.Who == who); internal string NameOf(string who) => Of(who)?.Name_ ?? T("Friend"); internal Mate Named_(string n) => n == "" ? Here.FirstOrDefault() : Mates.Find(m => m.Name == n);
-    Mate Read(JsonElement p) { var w = S(p, "who"); var m = Of(w); if (m == null) { m = new Mate(w, Mates.Count, Ask, x => call.Show.Look(x)); Mates.Add(m); folks.Children.Add(m.Row_); call.Add(m); } m.Read(p); return m; }
+    Mate Read(JsonElement p) { var w = S(p, "who"); var m = Of(w); if (m == null) { m = new Mate(w, Mates.Count, Ask, x => call.Show.Look(x)); m.AskPeek = x => Engine.Do("peekat", ("who", x)); m.PeekSays = call.Show.PeekSays; Mates.Add(m); folks.Children.Add(m.Row_); call.Add(m); } m.Read(p); return m; }
     internal int At_ => at;
     static string F(string n) => Path.Combine(App.Home, n); internal static bool Has(string n) => File.Exists(F(n)); internal static void Set(string n, bool on) { if (on) File.WriteAllText(F(n), ""); else File.Delete(F(n)); }
 
@@ -142,6 +142,9 @@ public sealed partial class Main : Window
             case "file": chat.File_(S(e, "hash"), data ?? Array.Empty<byte>()); break;
             case "peek": call.Show.Peek(e.GetProperty("w").GetInt32(), e.GetProperty("h").GetInt32(), data); break;
             case "toobig": chat.TooBig(); break;
+            case "playing": Of(S(e, "who"))?.Plays(S(e, "name"), data); break;
+            case "wantpeek": call.Show.Send(S(e, "who")); break;
+            case "peeked": Of(S(e, "who"))?.Peeked(data); break;
             default: call.Hear(S(e, "is"), e); break;
         }
     }

@@ -29,7 +29,7 @@ fn news(n: News) {
     // a stream is started and stopped right here, without the detour by the window
     #[cfg(windows)] match &n {
         // one more who watches: the stream goes on, and only a whole picture is needed for them to begin
-        News::Watch(Some(h), _) => { let was = std::mem::replace(&mut *HIGH.lock().unwrap(), *h); if was == *h { stream::whole() } else { stream::go(*h) } if was == 0 && *STREAM_SOUND.lock().unwrap() { hear::start(2, 0) } } News::Watch(None, _) => { *HIGH.lock().unwrap() = 0; stream::rest(); hear::stop(2) } News::Key => stream::whole(), _ => {} }
+        News::Watch(Some(h), _) => { let was = std::mem::replace(&mut *HIGH.lock().unwrap(), *h); if was == *h { stream::whole() } else { stream::go(*h) } if was == 0 && let Some(p) = *STREAM_SOUND.lock().unwrap() { hear::start(2, p) } } News::Watch(None, _) => { *HIGH.lock().unwrap() = 0; stream::rest(); hear::stop(2) } News::Key => stream::whole(), _ => {} }
     let none: &[u8] = &[]; match n {
         News::Ready { name, color, friends, msgs, keyring, code } => tell(json!({ "is": "ready", "name": name, "color": color, "friends": friends.iter().map(person).collect::<Vec<_>>(), "msgs": msgs.iter().map(msg).collect::<Vec<_>>(), "keyring": keyring, "code": code.map(|c| json!({ "text": c.0, "made": c.1 })) }), none),
         News::Broken(e) => tell(json!({ "is": "broken", "text": e }), none),
@@ -42,17 +42,19 @@ fn news(n: News) {
         News::File(h, b) => tell(json!({ "is": "file", "hash": hex(&h) }), &b), News::Progress(h, p) => tell(json!({ "is": "progress", "hash": hex(&h), "p": p }), none), News::TooBig => tell(json!({ "is": "toobig" }), none),
         News::Call(w, c) => { if !c.inside { voice::gone(&w) } tell(json!({ "is": "call", "who": hex(&w), "call": call(&c) }), none) } News::Ping(w, p) => tell(json!({ "is": "ping", "who": hex(&w), "ms": p }), none), News::Ring(w, y) => tell(json!({ "is": "ring", "who": hex(&w), "on": y }), none), News::Speaks(w, l) => tell(json!({ "is": "speaks", "who": hex(&w), "level": l }), none),
         News::Show(w, s) => tell(json!({ "is": "show", "who": hex(&w), "show": s.map(|s| json!({ "height": s.height, "fps": s.fps, "sound": s.sound })) }), none), News::Watch(h, all) => tell(json!({ "is": "watch", "height": h, "all": all.iter().map(|w| hex(w)).collect::<Vec<_>>() }), none), News::Key => tell(json!({ "is": "key" }), none),
+        News::Playing(w, g) => tell(json!({ "is": "playing", "who": hex(&w), "name": g.as_ref().map(|g| g.name.clone()) }), g.as_ref().map_or(none, |g| &g.icon)), News::Peek(w) => tell(json!({ "is": "wantpeek", "who": hex(&w) }), none), News::Peeked(w, b) => tell(json!({ "is": "peeked", "who": hex(&w) }), &b),
     }
 }
 
-#[cfg(windows)] static STREAM_SOUND: Mutex<bool> = Mutex::new(false);
+/// What goes with my stream. None: nothing. 0: everything the computer plays. Otherwise: one program, the game.
+#[cfg(windows)] static STREAM_SOUND: Mutex<Option<u32>> = Mutex::new(None);
 fn wish(v: &Value, data: &[u8]) -> Option<Do> {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string(); let n = |k: &str| v[k].as_u64(); let b = |k: &str| v[k].as_bool().unwrap_or(false);
     Some(match v["do"].as_str()? {
         "name" => Do::Name(s("text")), "color" => Do::Color(n("n")? as u8), "invite" => Do::Invite, "join" => Do::Join(Code::read(&s("text"))?), "stop" => Do::Stop, "compared" => Do::Compared(hash(&s("who"))?, b("on")), "forget" => Do::Forget(if v["who"].is_string() { Some(hash(&s("who"))?) } else { None }), "back" => Do::Back(hash(&s("who"))?),
         "say" => Do::Say { room: n("room")? as u8, text: s("text"), answers: id(&v["answers"]) }, "send" => Do::Send { room: n("room")? as u8, name: s("name"), bytes: Arc::new(data.to_vec()), picture: b("picture") }, "edit" => Do::Edit(id(&v["id"])?, s("text")), "delete" => Do::Delete(id(&v["id"])?), "like" => Do::Like(id(&v["id"])?, s("emoji")),
         "typing" => Do::Typing(b("on")), "ring" => Do::Ring(hash(&s("who"))?, b("on")), "want" => Do::Want(hash(&s("hash"))?), "call" => Do::Call(CallState { inside: b("inside"), muted: b("muted"), music: v["music"].as_str().map(str::to_string) }),
-        "show" => Do::Show(n("height").map(|h| Show { height: h as u32, fps: n("fps").unwrap_or(60) as u32, sound: b("sound") })), "watch" => Do::Watch(hash(&s("who"))?, n("height").unwrap_or(0) as u32), _ => return None,
+        "show" => Do::Show(n("height").map(|h| Show { height: h as u32, fps: n("fps").unwrap_or(60) as u32, sound: b("sound") })), "playing" => Do::Playing(v["name"].as_str().map(|n| alcove_core::node::Game { name: n.to_string(), icon: data.to_vec() })), "peekat" => Do::Peek(hash(&s("who"))?), "peeked" => Do::Peeked(hash(&s("who"))?, Arc::new(data.to_vec())), "watch" => Do::Watch(hash(&s("who"))?, n("height").unwrap_or(0) as u32), _ => return None,
     })
 }
 unsafe fn bytes<'a>(p: *const u8, n: usize) -> &'a [u8] { if p.is_null() || n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(p, n) } } }
@@ -113,6 +115,8 @@ fn ask(v: &Value) -> Option<Value> { use alcove_core::update; let dir = || std::
 /// Something to stream: a GraphicsCaptureItem from Windows' own dialog. 0: fine.
 /// # Safety
 /// `item` is one, or null for the main screen.
-#[cfg(windows)] #[unsafe(no_mangle)] pub unsafe extern "C" fn alcove_show(item: *mut std::ffi::c_void, height: i32, fps: i32, sound: i32) -> i32 { safely(1, || { *STREAM_SOUND.lock().unwrap() = sound != 0; let ok = unsafe { stream::show(item, height.max(0) as u32, fps.max(0) as u32) }; let watched = *HIGH.lock().unwrap(); if ok && watched > 0 { stream::go(watched) } !ok as i32 }) }
+#[cfg(windows)] #[unsafe(no_mangle)] pub unsafe extern "C" fn alcove_show(item: *mut std::ffi::c_void, height: i32, fps: i32, sound: i32) -> i32 { safely(1, || { *STREAM_SOUND.lock().unwrap() = (sound != 0).then_some(0); let ok = unsafe { stream::show(item, height.max(0) as u32, fps.max(0) as u32) }; let watched = *HIGH.lock().unwrap(); if ok && watched > 0 { stream::go(watched) } !ok as i32 }) }
+/// A game's own window, and with `sound` only what that program plays. 0: fine.
+#[cfg(windows)] #[unsafe(no_mangle)] pub extern "C" fn alcove_game(window: isize, pid: u32, height: i32, fps: i32, sound: i32) -> i32 { safely(1, || { *STREAM_SOUND.lock().unwrap() = (sound != 0).then_some(pid); let ok = stream::window(window, height.max(0) as u32, fps.max(0) as u32); let watched = *HIGH.lock().unwrap(); if ok && watched > 0 { stream::go(watched) } !ok as i32 }) }
 /// The sheet with the friend's pictures, for the window to show.
 #[cfg(windows)] #[unsafe(no_mangle)] pub extern "C" fn alcove_sheet() -> *mut std::ffi::c_void { safely(std::ptr::null_mut(), stream::chain) }

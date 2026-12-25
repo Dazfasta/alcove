@@ -76,6 +76,10 @@ static partial class W
             ["Stream"] = "Strömma",
             ["Stop streaming"] = "Sluta strömma",
             ["LIVE"] = "LIVE",
+            ["Playing {}"] = "Spelar {}",
+            ["Playing now"] = "Spelar nu",
+            ["Stream this game"] = "Strömma spelet",
+            ["Stream {}"] = "Strömma {}",
             ["Watch in its own window"] = "Titta i eget fönster",
             ["Back into Alcove"] = "Tillbaka in i Alcove",
             ["Change"] = "Byt",
@@ -544,6 +548,10 @@ static partial class W
             ["Show another screen or window"] = "Einen anderen Bildschirm oder ein anderes Fenster zeigen",
             ["Watch in its own window"] = "In eigenem Fenster ansehen",
             ["Back into Alcove"] = "Zurück in Alcove",
+            ["Playing now"] = "Spielt gerade",
+            ["Stream this game"] = "Dieses Spiel streamen",
+            ["Stream {}"] = "{} streamen",
+            ["Playing {}"] = "Spielt {}",
         },
         "es" => new()
         {
@@ -814,6 +822,10 @@ static partial class W
             ["Show another screen or window"] = "Mostrar otra pantalla o ventana",
             ["Watch in its own window"] = "Ver en su propia ventana",
             ["Back into Alcove"] = "Volver a Alcove",
+            ["Playing now"] = "Jugando ahora",
+            ["Stream this game"] = "Transmitir este juego",
+            ["Stream {}"] = "Transmitir {}",
+            ["Playing {}"] = "Jugando a {}",
         },
         "fr" => new()
         {
@@ -1084,6 +1096,10 @@ static partial class W
             ["Show another screen or window"] = "Montrer un autre écran ou une autre fenêtre",
             ["Watch in its own window"] = "Regarder dans sa propre fenêtre",
             ["Back into Alcove"] = "Revenir dans Alcove",
+            ["Playing now"] = "En jeu",
+            ["Stream this game"] = "Diffuser ce jeu",
+            ["Stream {}"] = "Diffuser {}",
+            ["Playing {}"] = "Joue à {}",
         },
         "ar" => new()
         {
@@ -1354,6 +1370,10 @@ static partial class W
             ["Show another screen or window"] = "اعرض شاشة أو نافذة أخرى",
             ["Watch in its own window"] = "شاهد في نافذة مستقلة",
             ["Back into Alcove"] = "العودة إلى Alcove",
+            ["Playing now"] = "يلعب الآن",
+            ["Stream this game"] = "ابث هذه اللعبة",
+            ["Stream {}"] = "ابث {}",
+            ["Playing {}"] = "يلعب {}",
         },
         _ => new(),
     };
