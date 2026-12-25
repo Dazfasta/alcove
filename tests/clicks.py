@@ -31,6 +31,9 @@ for i, x in enumerate(TOOLS[:6]):
     for d in (True, False): send("NotifyKeyboardKeysym", "(ub)", (0xff1b, d)); wait(.4)          # no longer answering or editing
 press(0x110, 392, 922); press(0x110, 380, LINE); alive("a reaction, and then the text")
 over(1000, LINE); press(0x110, 1753, LINE - 8); wait(.5); pic(70); press(0x110, 1200, 300); press(0x110, 380, LINE); alive("the list of reactions, and then the text")
-over(1000, LINE); press(0x110, TOOLS[6], LINE - 8); wait(.8); pic(71); print("OK " if "four" not in do("text") else "WRONG", "deleted", flush=True)
+for y in (LINE, LINE - 27, LINE + 27):          # where "four" ends up depends on how much the friend has had time to say
+    over(1000, y); press(0x110, TOOLS[6], y - 8); wait(.8)
+    if "four" not in do("text"): break
+pic(71); print("OK " if "four" not in do("text") else "WRONG", "deleted", flush=True)
 for x, y in [(380, 899), (380, 850), (1000, 780), (1000, 1050), (380, 713), (380, 632)]: press(0x110, x, y); press(0x110, x, y, 2); alive(f"clicks at {x},{y} after it")
 do("say five"); wait(1); print("OK " if "five" in do("text") else "WRONG", "and it still writes"); pic(72); p.terminate()

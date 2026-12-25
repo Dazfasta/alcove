@@ -76,6 +76,9 @@ impl Motion {
         m.imp().child.replace(Some(child.as_ref().clone()));
         m
     }
+    /// Lends the content to somebody else, and takes it back.
+    pub fn take(&self) { if let Some(c) = self.imp().child.take() { c.unparent(); self.queue_resize() } }
+    pub fn put(&self, child: &impl IsA<gtk::Widget>) { child.as_ref().set_parent(self); self.imp().child.replace(Some(child.as_ref().clone())); self.queue_resize() }
     /// Folds to the side instead of up.
     pub fn sideways(self) -> Self { self.imp().sideways.set(true); self }
     pub fn pose(&self) -> Pose { self.imp().pose.get() }

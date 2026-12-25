@@ -7,6 +7,8 @@
 - **LIVE beside your own name** while you stream, and small sounds when a stream begins and ends
 - The soundboard stays where it is: the button you play a sound with is also the one that stops it
 - While you stream, your own picture comes up above **In voice**, and **Change** shows another screen or window without stopping the stream
+- Right-click a friend in the lounge to mute them or change how loud they are. Right-click a stream to do the same with its sound, or to watch it in its own window
+- You can stream at 30, 60 or 100 frames a second. 60 is what you get if you choose nothing
 - **New sounds** all through the app: warm, round and short, in stereo, all with the same voice. You hear when you go into the lounge and when you hang up, when a friend does, when a stream begins and ends, when somebody starts or stops watching yours, when somebody writes and when you do, when you change channel, and when somebody rings
 - **See your own stream**: a small picture of what the others see, beside the buttons of the call, from the moment you go live
 - **A line at the top when nobody can hear you**: your microphone is off, or nothing at all comes from it. One press turns it on, or lets you choose another

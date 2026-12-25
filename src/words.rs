@@ -70,6 +70,8 @@ const SV: &[(&str, &str)] = &[
     ("Stream", "Strömma"),
     ("Stop streaming", "Sluta strömma"),
     ("LIVE", "LIVE"),
+    ("Watch in its own window", "Titta i eget fönster"),
+    ("Back into Alcove", "Tillbaka in i Alcove"),
     ("Change", "Byt"),
     ("Show another screen or window", "Visa en annan skärm eller ett annat program"),
     ("Watch", "Titta"),
