@@ -14,12 +14,12 @@ namespace Alcove;
 /// <summary>The lounge: voice, the soundboard, listening together. The sound itself is made by the engine.</summary>
 class Call
 {
-    readonly Main win; public readonly StackPanel Lounge = new(), Card = new() { Visibility = Visibility.Collapsed }; public readonly Stage Show; public readonly Hush Hush;
+    readonly Main win; public readonly StackPanel Lounge = new(), Card = new() { Visibility = Visibility.Collapsed }; public readonly Stage Show; public readonly Hush Hush; public readonly Ring Ring;
     readonly Button join; readonly Grid mine; readonly StackPanel voices = new(); readonly Face myFace = new(26, Kit.Me); readonly TextBlock myName = Text(""), under = Text("", 12.5, false, Quiet), songText = Text("", 13, true); readonly Border myLive = Stage.Live(); readonly FontIcon myMute = Icon("\uF781", 14, Red); readonly Button mic, ears, board, music, cast, songStop; readonly Slider songVolume; readonly StackPanel song;
     bool muted, deaf, program; string playing; DateTime broke; public bool Inside { get; private set; } public bool Wide => Show.Wide; public bool Watching => Show.Watching != null; public ProgressBar Level; bool trial;
     public Call(Main w)
     {
-        win = w; Hush = new Hush(this, () => { if (muted) Press_(mic); else win.Settings(); }); Show = new Stage(w, this); join = new Button { Style = Sty("SubtleButtonStyle"), Content = Row(12, Icon("\uE767", 16), Text(T("Lounge"))), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 38, Padding = new Thickness(13, 0, 13, 0) }; Tip(join, T("Join")); join.Click += (s, e) => { if (!Inside) Join(); };
+        win = w; Hush = new Hush(this, () => { if (muted) Press_(mic); else win.Settings(); }); Ring = new Ring(w, this); Show = new Stage(w, this); join = new Button { Style = Sty("SubtleButtonStyle"), Content = Row(12, Icon("\uE767", 16), Text(T("Lounge"))), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 38, Padding = new Thickness(13, 0, 13, 0) }; Tip(join, T("Join")); join.Click += (s, e) => { if (!Inside) Join(); };
         mine = Cols(Auto, Star, Auto); Tip(myLive, T("You are streaming")); mine.Children.Add(Row(6, myLive, myMute).At(2)); myMute.Margin = new Thickness(0, 0, 9, 0); mine.Padding = new Thickness(20, 6, 8, 6); mine.Children.Add(myFace); mine.Children.Add(myName.At(1).Pad(13)); mine.Visibility = Visibility.Collapsed; Lounge.Children.Add(join); Lounge.Children.Add(mine); Lounge.Children.Add(voices);
         var hang = Press("\uE778", T("Leave"), Leave, 40, 32); hang.Background = Red; var top = Cols(Star, Auto); top.Children.Add(Col(0, Text(T("In voice"), 14, true, B(0xFF7EEAA4)), under)); top.Children.Add(hang.At(1));
         mic = Press("\uE720", T("Mute"), () => { muted = !muted; Engine.Do("mute", ("on", muted)); if (muted) myFace.Voice(0); Hush.Anew(); SayCall(); }); ears = Press("\uE7F6", T("Turn off all sound"), () => { deaf = !deaf; Engine.Do("deafen", ("on", deaf)); Draw(); }); cast = Press("\uE7F4", T("Stream"), () => Show.Choose()); board = Press("\uF0E2", T("Soundboard"), () => { }); music = Press("\uE8D6", T("Listen together"), () => { }); board.Click += (s, e) => Board().ShowAt(board); music.Click += (s, e) => Music().ShowAt(music);
@@ -35,11 +35,11 @@ class Call
     public void Names() { myName.Text = win.Me_; myFace.Name_ = win.Me_; }
     public void Add(Mate m) => voices.Children.Add(m.Talker); public void Clear() => voices.Children.Clear();
     /// <summary>How it goes on the line below "In voice".</summary>
-    string Under() { var all = win.Here.ToList(); var inside = all.Where(m => m.Inside).ToList(); if (all.Count == 1 && all[0].Online && all[0].Level == 1) return T("{} needs the newest Alcove for voice", all[0].Name_); if (inside.Count == 0) return all.Count == 1 ? T("Waiting for {}", all[0].Name_) : T("Waiting for the others"); return $"{T("Lounge")} · {inside.Max(m => m.Ping)} ms"; }
+    string Under() { if (Ring.Says is string r) return r; var all = win.Here.ToList(); var inside = all.Where(m => m.Inside).ToList(); if (all.Count == 1 && all[0].Online && all[0].Level == 1) return T("{} needs the newest Alcove for voice", all[0].Name_); if (inside.Count == 0) return all.Count == 1 ? T("Waiting for {}", all[0].Name_) : T("Waiting for the others"); return $"{T("Lounge")} · {inside.Max(m => m.Ping)} ms"; }
     static void See(UIElement e, bool on) { var v = on ? Visibility.Visible : Visibility.Collapsed; if (e.Visibility == v) return; e.Visibility = v; if (on) Arrive(e, 10); }
     public void Draw()
     {
-        See(Card, Inside); See(mine, Inside); foreach (var m in win.Mates) m.Draw(); join.Background = Inside ? B(0x10FFFFFF) : B(0); under.Text = Under(); myLive.Visibility = Show.Mine ? Visibility.Visible : Visibility.Collapsed; myMute.Visibility = muted ? Visibility.Visible : Visibility.Collapsed; Hush.Look(Inside, muted);
+        See(Card, Inside); See(mine, Inside); foreach (var m in win.Mates) m.Draw(); join.Background = Inside ? B(0x10FFFFFF) : B(0); under.Text = Under(); myLive.Visibility = Show.Mine ? Visibility.Visible : Visibility.Collapsed; myMute.Visibility = muted ? Visibility.Visible : Visibility.Collapsed; Hush.Look(Inside, muted); Ring.Draw();
         void Off(Button b, bool off, string on_, string off_, string tip) { ((FontIcon)b.Content).Glyph = off ? off_ : on_; ((FontIcon)b.Content).Foreground = off ? Red : Res("TextFillColorPrimaryBrush"); Tip(b, T(tip)); } Off(mic, muted, "\uE720", "\uF781", muted ? "Unmute" : "Mute"); Off(ears, deaf, "\uE7F6", "\uE74F", "Turn off all sound");
         var s = playing ?? (Inside ? win.Here.Where(m => m.Inside).Select(m => m.Playing).FirstOrDefault(p => p != null) : null); See(song, s != null); songText.Text = s ?? ""; songStop.Visibility = playing != null ? Visibility.Visible : Visibility.Collapsed; songVolume.Visibility = playing != null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -48,16 +48,17 @@ class Call
     public void SayCall() { Engine.Do("call", ("inside", Inside), ("muted", muted), ("music", playing)); Draw(); }
     static bool Clean => !Main.Has("microphone-as-it-is"); bool coming;
     public async void Join() => await JoinNow();
-    public async System.Threading.Tasks.Task<bool> JoinNow() { if (Inside) return true; if (coming) return false; coming = true; win.Shut(); trial = false; bool ok = await Sound.Start(Chosen(true), Chosen(false), Clean); coming = false; if (!ok) { win.Wrong("The microphone or the speakers cannot be opened"); return false; } Inside = true; Engine.Do("mute", ("on", muted)); Hush.Anew(); Blip("join"); SayCall(); Show.Draw(); return true; }
-    public void Leave() { bool was = Inside; Show.StopMine(); Show.Look(null); StopPlaying(); _ = Sound.Stop(); if (was) Blip("leave"); Inside = false; playing = null; myFace.Voice(0); foreach (var m in win.Mates) m.Voice(0); SayCall(); Show.Draw(); }
+    public async System.Threading.Tasks.Task<bool> JoinNow() { if (Inside) return true; if (coming) return false; coming = true; Ring.Quiet(); win.Shut(); trial = false; bool ok = await Sound.Start(Chosen(true), Chosen(false), Clean); coming = false; if (!ok) { win.Wrong("The microphone or the speakers cannot be opened"); return false; } Inside = true; Engine.Do("mute", ("on", muted)); Hush.Anew(); Blip("join"); SayCall(); Show.Draw(); return true; }
+    public void Leave() { bool was = Inside; Ring.Ends(true); Inside = false; Show.StopMine(); Show.Look(null); StopPlaying(); _ = Sound.Stop(); if (was) Blip("leave"); Inside = false; playing = null; myFace.Voice(0); foreach (var m in win.Mates) m.Voice(0); SayCall(); Show.Draw(); }
     /// <summary>What we listen to together ends, whatever it was.</summary>
     void StopPlaying() { Sound.StopSong(); Engine.Do("hearstop"); playing = null; }
     /// <summary>Other devices or settings in the middle of a call.</summary>
     public async void Renew() { if (!Inside) return; if (!await Sound.Start(Chosen(true), Chosen(false), Clean)) { Leave(); win.Wrong("The microphone or the speakers cannot be opened"); return; } Engine.Do("mute", ("on", muted)); if (playing != null && !program) { playing = null; SayCall(); } }      // a program goes on by itself, a file has to be started again
-    public void Away(Mate m) { m.Inside = m.Muted = false; m.Playing = null; m.Voice(0); Show.Away(m); Draw(); }
+    public void Away(Mate m) { Ring.Gone(m.Who); m.Inside = m.Muted = false; m.Playing = null; m.Voice(0); Show.Away(m); Draw(); }
     public void Quit() { Show.StopMine(); if (Inside) { Inside = false; _ = Sound.Stop(); } }
     public async void Trial(bool on) { if (on == trial) return; trial = on; if (!on) { if (!Inside && !coming) await Sound.TrialOff(); return; } if (!await Sound.Trial(Chosen(true), Chosen(false), Clean, v => win.DispatcherQueue.TryEnqueue(() => { if (Level != null) Level.Value = v; }))) { trial = false; win.Shut(); win.Wrong("The microphone or the speakers cannot be opened"); } }
     public void Blip(string which) { if (!Main.Has("no-small-sounds")) Sound.Blip(which); }
+    public void Tone(string which) { if (!Main.Has("no-small-sounds")) Sound.Tone(which); }
     public void Full(bool on) => Show.Full(on);
     /// <summary>Listen together: a program that plays something now, or a file.</summary>
     Flyout Music()
@@ -89,7 +90,8 @@ class Call
         if (Show.Hear(what, e)) return; switch (what)
         {
             case "hearwrong": if (e.GetProperty("kind").GetInt32() == 1 && playing != null) { StopPlaying(); SayCall(); win.Wrong("That program cannot be heard"); } break;
-            case "call": { var m = win.Of(e.GetProperty("who").GetString()); if (m == null) break; var c = e.GetProperty("call"); bool was = m.Inside; m.Inside = c.GetProperty("inside").GetBoolean(); m.Muted = c.GetProperty("muted").GetBoolean(); m.Playing = c.GetProperty("music").GetString(); if (m.Inside != was && m.Online) Blip(m.Inside ? "come" : "go"); if (!m.Inside) m.Voice(0); if (m.Inside && !was && !Inside && !win.active) win.Notify(m.Who, "Is in the lounge"); Draw(); break; }
+            case "call": { var m = win.Of(e.GetProperty("who").GetString()); if (m == null) break; var c = e.GetProperty("call"); bool was = m.Inside; m.Inside = c.GetProperty("inside").GetBoolean(); m.Muted = c.GetProperty("muted").GetBoolean(); m.Playing = c.GetProperty("music").GetString(); if (m.Inside) Ring.Less(m.Who); else Ring.Left(m.Who); if (m.Inside != was && m.Online) Blip(m.Inside ? "come" : "go"); if (!m.Inside) m.Voice(0); if (m.Inside && !was && !Inside && !win.active) win.Notify(m.Who, "Is in the lounge"); Draw(); break; }
+            case "ring": Ring.Rung(e.GetProperty("who").GetString(), e.GetProperty("on").GetBoolean()); break;
             case "ping": { var m = win.Of(e.GetProperty("who").GetString()); if (m != null) { m.Ping = e.GetProperty("ms").GetInt32(); under.Text = Under(); } break; }
             case "level": { double v = e.GetProperty("v").GetDouble(); switch (e.GetProperty("who").GetString()) { case "mine": myFace.Voice(muted ? 0 : v); break; case "theirs": Heard = Math.Max(v, Heard * .9); win.Of(e.GetProperty("from").GetString())?.Voice(v); break; case "music": Tune = Math.Max(v, Tune * .9); break; case "show": ShowHeard = Math.Max(v, ShowHeard * .9); break; } break; }
         }

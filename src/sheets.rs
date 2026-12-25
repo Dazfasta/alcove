@@ -9,7 +9,7 @@ pub const COLORS: [(&str, &str); 5] = [("Same as the system", ""), ("Mint", "#1f
 
 pub struct Set {
     pub all: adw::PreferencesDialog, pub newer: adw::SwitchRow, pub look: gtk::Button, pub said: adw::ActionRow, pub colors: Vec<gtk::Button>, pub still: adw::SwitchRow, pub name: adw::EntryRow, pub seen: adw::ActionRow, pub vault: adw::ActionRow, pub forget: gtk::Button,
-    pub clean: adw::SwitchRow, pub mic: adw::ComboRow, pub out: adw::ComboRow, pub trial: gtk::ToggleButton, pub level: gtk::ProgressBar, pub blips: adw::SwitchRow, pub stay: adw::SwitchRow, pub start: adw::SwitchRow, pub quit: gtk::Button,
+    pub clean: adw::SwitchRow, pub mic: adw::ComboRow, pub out: adw::ComboRow, pub trial: gtk::ToggleButton, pub level: gtk::ProgressBar, pub blips: adw::SwitchRow, pub ring: adw::ComboRow, pub ring_try: gtk::Button, pub stay: adw::SwitchRow, pub start: adw::SwitchRow, pub quit: gtk::Button,
 }
 pub fn switch(title: &str, sub: &str) -> adw::SwitchRow { adw::SwitchRow::builder().title(title).subtitle(sub).build() }
 pub fn combo(title: &str, tip: &str, of: &[&str]) -> adw::ComboRow { adw::ComboRow::builder().title(title).tooltip_text(tip).model(&gtk::StringList::new(of)).build() }
@@ -33,12 +33,13 @@ pub fn settings() -> Set {
 
     let p = page("sound", t("Sound"), "audio-volume-high-symbolic"); let g = group(&p, t("Sound")); let mic = combo(t("Microphone"), t("What the others hear you through"), &[]); let out = combo(t("Speakers"), t("Where you hear the others"), &[]); for r in [&mic, &out] { r.set_use_subtitle(true); g.add(r) }
     let r = row(12, ""); let level = gtk::ProgressBar::builder().valign(gtk::Align::Center).visible(false).build(); level.set_size_request(110, -1); r.append(&level); let trial = gtk::ToggleButton::with_label(t("Try")); r.append(&trial); g.add(&line(t("Hear yourself"), t("Say something, and you hear it a second later. Nobody else does"), Some(r.upcast_ref())));
-    let g = group(&p, ""); let clean = switch(t("Clean up the microphone"), t("Takes away noise and echo. Turn it off if your voice sounds strange")); let blips = switch(t("Small sounds"), t("When somebody comes, goes or writes")); g.add(&clean); g.add(&blips);
+    let g = group(&p, ""); let clean = switch(t("Clean up the microphone"), t("Takes away noise and echo. Turn it off if your voice sounds strange")); let blips = switch(t("Small sounds"), t("When somebody comes, goes, writes or goes live")); g.add(&clean); g.add(&blips);
+    let ring = combo(t("Ringtone"), t("When somebody rings you"), &[t("Alcove's own"), t("A sound of your own"), t("None")]); ring.set_use_subtitle(true); let ring_try = icon("media-playback-start-symbolic", t("Listen")); ring.add_suffix(&ring_try); g.add(&ring);
 
     let p = page("privacy", t("Privacy"), "changes-prevent-symbolic"); let g = group(&p, t("Your address")); g.set_description(Some(t("This is what everybody in the room can see. Turn on a VPN first if you want to hide it"))); let seen = line("–", "", None); seen.set_title_selectable(true); g.add(&seen);
     let yes = || { let i = gtk::Image::from_icon_name("object-select-symbolic"); i.add_css_class("success"); i }; let g = group(&p, ""); let vault = line(t("Your history"), "", Some(yes().upcast_ref())); g.add(&vault); g.add(&line(t("Links"), t("Always only text. No previews, and nothing is contacted until you click"), Some(yes().upcast_ref())));
     let forget = gtk::Button::with_label(t("Remove")); forget.add_css_class("destructive-action"); let g = group(&p, ""); g.add(&line(t("Empty the room"), t("Removes everybody and the whole conversation on this computer"), Some(forget.upcast_ref())));
-    Set { all, newer, look, said, colors, still, name, seen, vault, forget, clean, mic, out, trial, level, blips, stay, start, quit }
+    Set { all, newer, look, said, colors, still, name, seen, vault, forget, clean, mic, out, trial, level, blips, ring, ring_try, stay, start, quit }
 }
 /// The colour of the desktop, where libadwaita is new enough to know it.
 fn system_accent() -> String { let m = adw::StyleManager::default(); if m.find_property("accent-color-rgba").is_some() { m.property::<gtk::gdk::RGBA>("accent-color-rgba").to_string() } else { "#3584e4".into() } }

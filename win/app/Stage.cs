@@ -56,8 +56,8 @@ class Stage
     static string Kept => Path.Combine(App.Home, "stream");
     public void Choose() { if (Mine) { StopMine(); return; } int[] k; try { k = File.ReadAllText(Kept).Split(' ').Select(int.Parse).ToArray(); } catch { k = new[] { 0, 0, 0 }; } ComboBox Of(int i, params string[] v) => new() { ItemsSource = v, SelectedIndex = Math.Clamp(k.ElementAtOrDefault(i), 0, v.Length - 1), MinWidth = 170 }; var (h, f, s) = (Of(0, T("As it is"), "1440p", "1080p", "720p"), Of(1, "60 fps", "30 fps"), Of(2, T("Everything I hear"), T("No sound"))); win.StreamSheet(h, f, s, () => { File.WriteAllText(Kept, $"{h.SelectedIndex} {f.SelectedIndex} {s.SelectedIndex}"); Pick(Heights[h.SelectedIndex], Rates[f.SelectedIndex], s.SelectedIndex == 0); }); }
     async void Pick(int h, int fps, bool sound) { try { if (!GraphicsCaptureSession.IsSupported()) { win.Wrong("Your desktop cannot share the screen"); return; } var p = new GraphicsCapturePicker(); WinRT.Interop.InitializeWithWindow.Initialize(p, WinRT.Interop.WindowNative.GetWindowHandle(win)); var i = await p.PickSingleItemAsync(); if (i != null) Begin(((IWinRTObject)i).NativeObject.ThisPtr, h, fps, sound); GC.KeepAlive(i); } catch (Exception e) { win.Wrong(e.Message); } }
-    public async void Begin(IntPtr item, int h, int fps, bool sound) { if (alcove_show(item, h, fps, sound ? 1 : 0) != 0) { win.Wrong("Your desktop cannot share the screen"); return; } if (!call.Inside && !await call.JoinNow()) { Engine.Do("hide"); return; } Mine = true; viewers.Clear(); Engine.Do("show", ("height", h), ("fps", fps), ("sound", sound)); Draw(); }
-    public void StopMine() { if (!Mine) return; Mine = false; viewers.Clear(); Engine.Do("hide"); Engine.Do("show", ("height", null)); Draw(); }
+    public async void Begin(IntPtr item, int h, int fps, bool sound) { if (alcove_show(item, h, fps, sound ? 1 : 0) != 0) { win.Wrong("Your desktop cannot share the screen"); return; } if (!call.Inside && !await call.JoinNow()) { Engine.Do("hide"); return; } Mine = true; viewers.Clear(); Engine.Do("show", ("height", h), ("fps", fps), ("sound", sound)); Draw(); call.Tone("live"); }
+    public void StopMine() { if (!Mine) return; Mine = false; viewers.Clear(); Engine.Do("hide"); Engine.Do("show", ("height", null)); Draw(); if (call.Inside) call.Tone("unlive"); }
     public void Draw()
     {
         // the bar offers the first stream; the others can be chosen beside their names
@@ -70,7 +70,7 @@ class Stage
         switch (what)
         {
             case "speaks": { var m = win.Of(e.GetProperty("who").GetString()); if (m != null) m.Level = e.GetProperty("level").GetInt32(); Draw(); return true; }
-            case "show": { var m = win.Of(e.GetProperty("who").GetString()); if (m == null) return true; bool was = m.Shows; m.Shows = e.GetProperty("show").ValueKind == JsonValueKind.Object; if (!m.Shows && Watching == m.Who) Look(null); if (m.Shows && !was && !win.active) win.Notify(m.Who, "Is streaming"); Draw(); return true; }
+            case "show": { var m = win.Of(e.GetProperty("who").GetString()); if (m == null) return true; bool was = m.Shows; m.Shows = e.GetProperty("show").ValueKind == JsonValueKind.Object; if (!m.Shows && Watching == m.Who) Look(null); if (call.Inside && m.Shows != was) call.Tone(m.Shows ? "live" : "unlive"); if (m.Shows && !was && !win.active) win.Notify(m.Who, "Is streaming"); Draw(); return true; }
             case "watch": viewers = e.GetProperty("all").EnumerateArray().Select(x => x.GetString()).ToList(); Draw(); return true;
             case "surface": if (Watching != null) Sheet_(); return true;
             case "showway": Way = e.GetProperty("name").GetString() + " " + e.GetProperty("height").GetInt32() + "p" + e.GetProperty("fps").GetInt32(); return true;

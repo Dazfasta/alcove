@@ -40,7 +40,7 @@ fn news(n: News) {
         News::Changed(c, m) => { let (what, i, e) = match &c { Change::New(i) => ("new", i, ""), Change::Edited(i) => ("edited", i, ""), Change::Gone(i) => ("gone", i, ""), Change::Liked(i, e) => ("liked", i, e.as_str()) }; tell(json!({ "is": "changed", "what": what, "id": format!("{i:x}"), "emoji": e, "msg": m.as_ref().map(msg) }), none) }
         News::Delivered(n) => tell(json!({ "is": "delivered", "n": n }), none), News::Typing(w, y) => tell(json!({ "is": "typing", "who": hex(&w), "on": y }), none), News::Seen(a) => tell(json!({ "is": "seen", "text": a }), none),
         News::File(h, b) => tell(json!({ "is": "file", "hash": hex(&h) }), &b), News::Progress(h, p) => tell(json!({ "is": "progress", "hash": hex(&h), "p": p }), none), News::TooBig => tell(json!({ "is": "toobig" }), none),
-        News::Call(w, c) => { if !c.inside { voice::gone(&w) } tell(json!({ "is": "call", "who": hex(&w), "call": call(&c) }), none) } News::Ping(w, p) => tell(json!({ "is": "ping", "who": hex(&w), "ms": p }), none), News::Speaks(w, l) => tell(json!({ "is": "speaks", "who": hex(&w), "level": l }), none),
+        News::Call(w, c) => { if !c.inside { voice::gone(&w) } tell(json!({ "is": "call", "who": hex(&w), "call": call(&c) }), none) } News::Ping(w, p) => tell(json!({ "is": "ping", "who": hex(&w), "ms": p }), none), News::Ring(w, y) => tell(json!({ "is": "ring", "who": hex(&w), "on": y }), none), News::Speaks(w, l) => tell(json!({ "is": "speaks", "who": hex(&w), "level": l }), none),
         News::Show(w, s) => tell(json!({ "is": "show", "who": hex(&w), "show": s.map(|s| json!({ "height": s.height, "fps": s.fps, "sound": s.sound })) }), none), News::Watch(h, all) => tell(json!({ "is": "watch", "height": h, "all": all.iter().map(|w| hex(w)).collect::<Vec<_>>() }), none), News::Key => tell(json!({ "is": "key" }), none),
     }
 }
@@ -51,7 +51,7 @@ fn wish(v: &Value, data: &[u8]) -> Option<Do> {
     Some(match v["do"].as_str()? {
         "name" => Do::Name(s("text")), "color" => Do::Color(n("n")? as u8), "invite" => Do::Invite, "join" => Do::Join(Code::read(&s("text"))?), "stop" => Do::Stop, "compared" => Do::Compared(hash(&s("who"))?, b("on")), "forget" => Do::Forget(if v["who"].is_string() { Some(hash(&s("who"))?) } else { None }), "back" => Do::Back(hash(&s("who"))?),
         "say" => Do::Say { room: n("room")? as u8, text: s("text"), answers: id(&v["answers"]) }, "send" => Do::Send { room: n("room")? as u8, name: s("name"), bytes: Arc::new(data.to_vec()), picture: b("picture") }, "edit" => Do::Edit(id(&v["id"])?, s("text")), "delete" => Do::Delete(id(&v["id"])?), "like" => Do::Like(id(&v["id"])?, s("emoji")),
-        "typing" => Do::Typing(b("on")), "want" => Do::Want(hash(&s("hash"))?), "call" => Do::Call(CallState { inside: b("inside"), muted: b("muted"), music: v["music"].as_str().map(str::to_string) }),
+        "typing" => Do::Typing(b("on")), "ring" => Do::Ring(hash(&s("who"))?, b("on")), "want" => Do::Want(hash(&s("hash"))?), "call" => Do::Call(CallState { inside: b("inside"), muted: b("muted"), music: v["music"].as_str().map(str::to_string) }),
         "show" => Do::Show(n("height").map(|h| Show { height: h as u32, fps: n("fps").unwrap_or(60) as u32, sound: b("sound") })), "watch" => Do::Watch(hash(&s("who"))?, n("height").unwrap_or(0) as u32), _ => return None,
     })
 }

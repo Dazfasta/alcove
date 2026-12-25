@@ -4,6 +4,7 @@ mod hush;
 mod kit;
 mod motion;
 mod renew;
+mod ring;
 mod screen;
 mod sheets;
 mod sound;

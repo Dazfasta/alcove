@@ -2,6 +2,9 @@
 
 ## 0.0.2
 
+- **Ring your friends.** The phone at the top rings everybody who is not in the lounge yet. They see who it is, and answer or decline. The ringtone is Alcove's own, a sound of yours, or none: Settings → Sound. Those who ring and those who are rung both need 0.0.2
+- **LIVE beside your own name** while you stream, and small sounds when a stream begins and ends
+- **A line at the top when nobody can hear you**: your microphone is off, or nothing at all comes from it. One press turns it on, or lets you choose another
 - **Updates inside the app**, on Linux and Windows. Alcove tells you when there is a new version, and one press fetches it, puts it in place and opens it again.
   Only a file signed with Alcove's own key is accepted. It asks GitHub twice a day, and you can turn that off
 - **Windows: a real installer.** Open `Alcove-Setup.exe` and press Install: Alcove is in the Start menu, and you remove it under Settings → Apps. Your friends and your history from 0.0.1 are still there

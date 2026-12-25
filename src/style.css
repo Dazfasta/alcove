@@ -3,6 +3,7 @@
 .badge { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 99px; padding: 1px 7px; font-size: 12px; font-weight: 700; }
 .live { background-color: @error_bg_color; color: @error_fg_color; border-radius: 6px; padding: 2px 6px; font-size: 10px; font-weight: 800; }
 button.live { min-height: 0; min-width: 0; }
+button.answer { background-color: @success_bg_color; color: @success_fg_color; }
 .hush { background-color: alpha(@warning_bg_color, .16); padding: 6px 8px 6px 16px; } .hush > image { color: @warning_color; }
 .inner { padding: 12px; }
 .talker { padding: 5px 12px; }
