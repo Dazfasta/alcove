@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Alcove
-Comment=A private place for two: chat, voice and streaming
-Comment[sv]=En privat plats för två: chatt, röst och stream
+Comment=Peer-to-peer chat, voice and streaming, without a server
+Comment[sv]=Peer-to-peer-chatt, röst och streaming utan server
 Exec=alcove
 Icon=io.github.dazfasta.Alcove
 Categories=Network;InstantMessaging;

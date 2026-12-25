@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/alcove.png" width="112" alt=""></p>
 <h1 align="center">Alcove</h1>
-<p align="center"><b>A private place for two.</b><br>Chat, pictures, files, voice, streaming, a soundboard and listening together, straight between two computers.<br>Free &nbsp;·&nbsp; No server &nbsp;·&nbsp; No account &nbsp;·&nbsp; No link previews &nbsp;·&nbsp; No ads &nbsp;·&nbsp; No tracking</p>
+<p align="center"><b>Peer-to-peer chat, voice and streaming. No server.</b><br>Write, talk, send files, stream your screen and listen together, straight from computer to computer.<br>Free &nbsp;·&nbsp; No server &nbsp;·&nbsp; No account &nbsp;·&nbsp; No link previews &nbsp;·&nbsp; No ads &nbsp;·&nbsp; No tracking</p>
 
 <p align="center"><a href="docs/demo.mp4"><img src="docs/demo.webp" alt="Alcove: two friends write, sit down in the lounge, and one streams a landscape to the other"></a></p>
 
