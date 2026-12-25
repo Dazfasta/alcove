@@ -37,11 +37,12 @@ Everybody has a connection of their own to everybody else, with its own keys. Th
 
 ## Good to know before you trust it
 
-It is early. It is tested with three at a time, Windows and Linux together, on test machines, and hardly between real people yet, and **no outside expert has reviewed it**. The code is written with AI (Claude); the ideas and the choices are a person's.
+It is early. It is tested with three at a time, Windows and Linux together, on test machines, and hardly between real people yet, and **no outside expert has reviewed it**. Windows 10 should work but has not been tried yet. The code is written with AI (Claude); the ideas and the choices are a person's.
 
 - It does not hide your IP address. **Everybody in the room can see it**; use a VPN if you don't want that.
 - It does not protect a computer that already has malware.
 - Two people have to be online at the same time for a message to pass between them. There is no server that keeps anything for you.
+- It does not update itself yet. New versions show up under [Releases](https://github.com/Dazfasta/alcove/releases), and what is new is in the [changelog](CHANGELOG.md).
 
 ## Install
 
@@ -91,5 +92,11 @@ sh packaging/build.sh          # makes dist/alcove-linux.tar.gz with an installe
 `sudo core/tests/routers.sh normal normal` tries it between two pretend homes with a router each.
 
 On Windows the window is built with the .NET 10 SDK (`dotnet publish win/app/Alcove.csproj -c Release -p:Platform=x64`). The engine beside it is built on Linux with `win.sh build -p alcove-engine --release`, which needs mingw-w64 and the Rust sources, and copied to `win/app`.
+
+## Support
+
+Alcove is free, without ads or tracking. If you like it:
+
+<a href="https://ko-fi.com/dazfasta"><img src="https://img.shields.io/badge/Donate-%E2%9D%A4-db61a2?style=for-the-badge&logo=kofi&logoColor=white" alt="Donate on Ko-fi"></a>
 
 License: GPL-3.0-or-later
