@@ -10,6 +10,7 @@ do("b", "add"); time.sleep(.6); do("b", "shot room-more"); do("b", "make"); c = 
 until("b", "online Carl", lambda x: x == "true", "Bo sees Carl"); until("a", "online Carl", lambda x: x == "true", "Anna meets Carl without a code"); until("c", "online Anna", lambda x: x == "true", "Carl meets Anna")
 print("OK  same number" if do("a", "number Carl") == do("c", "number Anna") else "WRONG number"); do("a", "shot room-number"); [do(r, "same") for r in "abc"]; time.sleep(.7)
 do("c", "say hello everybody"); [until(r, "text", lambda x: "-hello everybody" in x, f"{r} reads Carl") for r in "ab"]; do("a", "like 👍"); do("b", "like 👍"); do("a", "say hi Carl!"); until("c", "text", lambda x: "hi Carl!" in x, "Carl reads Anna"); print("OK  Carl does not see the old" if "from before" not in do("c", "text") else "WRONG Carl sees the old")
+do("a", "type I am"); do("c", "type me too"); until("b", "writes", lambda x: x == "true", "somebody writes"); time.sleep(8.5); do("c", "type "); time.sleep(1); print("OK  nobody writes for ever" if do("b", "writes") == "false" else "WRONG still writes"); do("a", "type ")
 for r in "abc": do(r, "join")
 until("a", "them Carl", talks, "Carl is in the lounge"); until("c", "them Anna", talks, "Anna is in the lounge"); [do(r, "heard") for r in "abc"]; time.sleep(3); [until(r, "heard", lambda x: float(x) > .2, f"{r} hears the others", 15) for r in "abc"]
 do("a", "pad Ba dum tss"); [until(r, "tune", lambda x: float(x) > .05, f"{r} hears the soundboard", 15) for r in "bc"]

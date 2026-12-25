@@ -28,7 +28,7 @@ class Chat
     class Shown { public Msg M; public Border Card; public TextBlock Body; public StackPanel Likes; public bool Head; public TextBlock When; }
     static readonly string[] Rooms = { "general", "games", "pictures" }; const int Many = 300;
     readonly Main win; public readonly Grid All = Rows(Star, Auto, Auto, Auto); readonly StackPanel list = new() { VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(0, 0, 0, 8) }; readonly ScrollViewer scroll; readonly TextBox text; readonly TextBlock writes = Text("", 12.5, false, Quiet), barText = Text("", 13, false, Quiet); readonly StackPanel writing; readonly Border bar; readonly Button jump, send;
-    List<Msg> talk = new(); readonly List<Shown> shown = new(); readonly Dictionary<string, byte[]> files = new(); readonly List<(string H, Action<byte[]> F)> wants = new(); int at, much = Many, typing; long delivered; string day = ""; string last; bool stick = true; string answering, editing; DateTime? typed; string known = null; readonly List<string> writers = new(); readonly StackPanel tools; Shown pointed;
+    List<Msg> talk = new(); readonly List<Shown> shown = new(); readonly Dictionary<string, byte[]> files = new(); readonly List<(string H, Action<byte[]> F)> wants = new(); int at, much = Many, typing; long delivered; string day = ""; string last; bool stick = true; string answering, editing; DateTime? typed; string known = null; readonly List<(string Who, DateTime At)> writers = new(); readonly StackPanel tools; Shown pointed;
 
     public Chat(Main w)
     {
@@ -58,7 +58,7 @@ class Chat
     public void Start(List<Msg> m) { talk = m; Fill(); }
     public void Names() { var a = win.Me_ + "\n" + string.Join("\n", win.Mates.Select(m => m.Who + m.Name)); if (a == known) return; known = a; Fill(); }
     /// <summary>Somebody writes, or stops.</summary>
-    public void Writing(string who, bool on) { writers.Remove(who); if (on) writers.Add(who); if (writers.Count > 0) writes.Text = T("{} is writing", string.Join(", ", writers.Select(win.NameOf))); Types(writers.Count > 0); }
+    public void Writing(string who, bool on) { writers.RemoveAll(w => w.Who == who || DateTime.UtcNow - w.At > TimeSpan.FromSeconds(7)); if (on) writers.Add((who, DateTime.UtcNow)); if (writers.Count > 0) writes.Text = T("{} is writing", string.Join(", ", writers.Select(w => win.NameOf(w.Who)))); Types(writers.Count > 0); }
     string Name(Msg m) => m.Mine ? win.Me_ : win.NameOf(m.Who); Windows.UI.Color Colour(Msg m) => m.Mine ? Me : win.Of(m.Who)?.Color ?? Friend;
     public void Delivered(long n) { delivered = n; foreach (var s in shown) if (s.M.Mine && s.M.Nr <= n) s.Card.Opacity = 1; }
     public int? Changed(string what, string id, string emoji, Msg m)
@@ -70,7 +70,7 @@ class Chat
     }
     public void File_(string h, byte[] b) { foreach (var w in wants.Where(w => w.H == h).ToList()) w.F(b); wants.RemoveAll(w => w.H == h); if (b.Length <= 6 << 20) { if (files.Values.Sum(x => (long)x.Length) > 96 << 20) files.Clear(); files[h] = b; } }
     void Want(string h, Action<byte[]> f) { if (files.TryGetValue(h, out var b)) { f(b); return; } wants.Add((h, f)); Engine.Do("want", ("hash", h)); }
-    public async void Types(bool on) { int n = ++typing; ring.IsActive = on; writing.Visibility = on ? Visibility.Visible : Visibility.Collapsed; if (on) { await Task.Delay(7000); if (n == typing) Types(false); } }
+    public async void Types(bool on) { int n = ++typing; ring.IsActive = on; writing.Visibility = on ? Visibility.Visible : Visibility.Collapsed; if (on) { await Task.Delay(7000); if (n == typing) { writers.Clear(); Types(false); } } }
     public void TooBig() => TellMe("That file is too big. 100 MB is the most.");
     void TellMe(string s) { barText.Text = T(s); bar.Visibility = Visibility.Visible; }
 

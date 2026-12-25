@@ -11,7 +11,7 @@ struct Shown { id: Id, mine: bool, nr: u64, all: Motion, body: gtk::Label, likes
 enum Doing { Nothing, Answering(Id), Editing(Id) }
 
 pub struct Chat {
-    pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, others: RefCell<Vec<(Public, String, Color)>>, writers: RefCell<Vec<Public>>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, typing: Cell<u32>, writes: gtk::Label, day: RefCell<String>,
+    pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, others: RefCell<Vec<(Public, String, Color)>>, writers: RefCell<Vec<(Public, Instant)>>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, typing: Cell<u32>, writes: gtk::Label, day: RefCell<String>,
     list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: Motion, writing: Motion, jump: Motion, stick: Cell<bool>,
     much: Cell<usize>, bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
     talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<Option<Public>>>, me: Weak<Chat>,
@@ -93,7 +93,7 @@ impl Chat {
     /// Who said it, and their colour.
     fn name(&self, who: Option<Public>) -> (String, Color) { match who { None => (self.me_name.borrow().clone(), ME), Some(w) => self.others.borrow().iter().find(|o| o.0 == w).map_or_else(|| (t("Friend").to_string(), FRIEND), |o| (o.1.clone(), o.2)) } }
     /// Somebody writes, or stops.
-    pub fn writing(self: &Rc<Self>, who: Public, on: bool) { let n = { let mut w = self.writers.borrow_mut(); w.retain(|x| *x != who); if on { w.push(who) } w.iter().map(|w| self.name(Some(*w)).0).collect::<Vec<_>>().join(", ") }; if !n.is_empty() { self.writes.set_text(&t1("{} is writing", &n)) } self.types(!n.is_empty()) }
+    pub fn writing(self: &Rc<Self>, who: Public, on: bool) { let n = { let mut w = self.writers.borrow_mut(); w.retain(|x| x.0 != who && x.1.elapsed() < Duration::from_secs(7)); if on { w.push((who, Instant::now())) } w.iter().map(|w| self.name(Some(w.0)).0).collect::<Vec<_>>().join(", ") }; if !n.is_empty() { self.writes.set_text(&t1("{} is writing", &n)) } self.types(!n.is_empty()) }
     pub fn delivered(&self, n: u64) { self.delivered.set(n); for s in self.shown.borrow().iter() { if s.mine && s.nr <= n { s.card.remove_css_class("wait") } } }
     /// The engine says that something in the conversation changed. Gives the room when it is a new message that isn't shown.
     pub fn hear(self: &Rc<Self>, c: Change, m: Option<Msg>) -> Option<usize> {
@@ -241,7 +241,7 @@ impl Chat {
         let r = row(12, "filecard"); r.set_halign(gtk::Align::Start); r.append(&gtk::Image::builder().icon_name("text-x-generic-symbolic").pixel_size(26).build()); let v = col(1, ""); let n = label(&f.name, "who"); n.set_ellipsize(gtk::pango::EllipsizeMode::Middle); n.set_max_width_chars(34); v.append(&n); v.append(&label(&size, "quiet")); r.append(&v); let b = icon("document-save-symbolic", t("Save")); r.append(&b);
         let w = self.me.clone(); b.connect_clicked(move |b| if let Some(c) = w.upgrade() { b.set_sensitive(false); let (b, save) = (b.clone(), save.clone()); c.want(h, move |x| { b.set_sensitive(true); save(b.upcast_ref(), x.clone()) }) }); r.upcast()
     }
-    pub fn types(&self, on: bool) { let n = self.typing.get() + 1; self.typing.set(n); if on { let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_secs(7), move || if let Some(c) = w.upgrade() && c.typing.get() == n { c.types(false) }); }      // somebody who stopped in the middle is not writing any more
+    pub fn types(&self, on: bool) { let n = self.typing.get() + 1; self.typing.set(n); if on { let w = self.me.clone(); glib::timeout_add_local_once(Duration::from_secs(7), move || if let Some(c) = w.upgrade() && c.typing.get() == n { c.writers.borrow_mut().clear(); c.types(false) }); }      // somebody who stopped in the middle is not writing any more
         self.writing.spring(if on { Pose::REST } else { Pose { open: 0.0, y: 8.0, alpha: 0.0, ..Pose::REST } }, 0.9, 300.0); if self.stick.get() { self.down(300) } }
 }
 
