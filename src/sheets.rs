@@ -52,7 +52,7 @@ impl Meet { pub fn act(&self, f: impl Fn(Act) + 'static) { let f = Rc::new(f); f
 /// A dialog with a title of its own and something in it.
 pub fn dialog(title: &str, wide: i32, inside: &impl IsA<gtk::Widget>) -> adw::Dialog { let v = adw::ToolbarView::new(); v.add_top_bar(&adw::HeaderBar::new()); let s = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).child(inside).build(); v.set_content(Some(&s)); adw::Dialog::builder().title(title).content_width(wide).child(&v).build() }
 pub fn meet() -> Meet {
-    let pages = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).interpolate_size(true).vhomogeneous(false).margin_start(24).margin_end(24).margin_top(6).margin_bottom(24).build(); let all = dialog(t("Add a friend"), 480, &pages);
+    let pages = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).interpolate_size(true).vhomogeneous(false).margin_start(24).margin_end(24).margin_top(6).margin_bottom(24).width_request(400).build(); let all = dialog(t("Add a friend"), 480, &pages); all.set_follows_content_size(true);
     let text = |s: &str| { let l = label(s, ""); l.set_wrap(true); l.set_justify(gtk::Justification::Center); l.set_xalign(0.5); l.set_max_width_chars(46); l };
     let act = |s: &str, class: &str, a: Act| { let b = gtk::Button::with_label(s); b.set_halign(gtk::Align::Center); b.set_size_request(210, -1); for c in class.split_whitespace() { b.add_css_class(c) } ACTS.with_borrow_mut(|v| v.push((b.clone(), a))); b }; let page = |n: &str| { let p = col(18, ""); pages.add_named(&p, Some(n)); p };
     let two = |a: gtk::Button, b: gtk::Button| { let c = col(10, ""); c.append(&a); c.append(&b); c };

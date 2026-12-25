@@ -61,7 +61,7 @@ pub enum Step { Starting, Looking { seen_from_outside: bool, steady: bool }, Kno
 
 pub const OFFLINE: &str = "no internet yet";
 pub struct Link { near: Option<std::path::PathBuf>, pub end: Endpoint, wire: Arc<Wire>, dht: AsyncDht, map: Option<portmapper::Client>, me: Me, friends: Arc<RwLock<Vec<Public>>> }
-/// `near`: both are on this computer, for looking around on your own. The notes lie in that folder then, and nobody out there is asked anything.
+/// `near`: both are on this computer, as the test friend is. The notes lie in that folder then, and nobody out there is asked anything.
 pub struct Setup { pub port: u16, pub bootstrap: Option<Vec<String>>, pub ask_router: bool, pub near: Option<std::path::PathBuf> }
 impl Default for Setup { fn default() -> Self { Setup { port: 0, bootstrap: None, ask_router: true, near: None } } }
 

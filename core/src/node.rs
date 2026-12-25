@@ -18,7 +18,8 @@ pub const MOST: usize = 8;
 pub enum Do { Name(String), Color(u8), Invite, Join(Code), Stop, Compared(Public, bool), /// One of them, or everybody and everything that was said.
     Forget(Option<Public>), /// Somebody I removed may come back.
     Back(Public), Say { room: u8, text: String, answers: Option<Id> }, Send { room: u8, name: String, bytes: Arc<Vec<u8>>, picture: bool }, Edit(Id, String), Delete(Id), Like(Id, String), Typing(bool), Want(Hash), Call(CallState), Show(Option<Show>), /// Whose stream, and how high. A height of zero: not any more.
-    Watch(Public, u32), Quit }
+    Watch(Public, u32), /// A test friend, only while there is nobody else: `true` makes the code, `false` forgets everything again.
+    Trial(bool), Quit }
 /// What somebody streams. Nothing is sent until a friend wants to watch.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Show { pub height: u32, pub fps: u32, pub sound: bool }
@@ -83,6 +84,11 @@ impl Room {
     fn begin(self: &Arc<Self>, who: Option<Public>, code: Option<(Code, Side)>) {
         self.cut(who, None); let line = Arc::new(Line { who: who.into(), code: code.into(), end: Default::default(), task: Default::default() }); self.lines.lock().unwrap().push(line.clone()); let mut t = line.task.lock().unwrap(); *t = Some(tokio::spawn(keep_going(self.clone(), line.clone())));
     }
+    /// Everybody, and everything that was said.
+    fn forget_all(self: &Arc<Self>) { let room = self; let _ = room.store.keep_code(None); let all: Vec<_> = room.lines.lock().unwrap().iter().map(|l| l.who()).collect(); for w in all { room.cut(w, None) } room.wanted.lock().unwrap().clear(); *room.reached.lock().unwrap() = 0; { let mut m = room.me.lock().unwrap(); m.pals.clear(); m.intros.clear() } room.save(); let mut t = room.talk.lock().unwrap(); *t = Talk::default(); let r = room.store.rewrite(&t); room.behind.store(r.is_err(), Relaxed); room.try_(r); room.store.tidy(&t) }
+    fn invite(self: &Arc<Self>) { let c = Code::new(); if self.try_(self.store.keep_code(Some(&(c.clone(), true)))) { self.say(News::Code(c.to_string())); self.begin(None, Some((c, Side::A))) } }
+    /// Goes on waiting for the one who has my code, or whose code I have.
+    fn wait(self: &Arc<Self>) { if let Some((c, made)) = self.store.code() { self.begin(None, Some((c, if made { Side::A } else { Side::B }))) } }
     /// Really ends it: nothing we send after this reaches them.
     fn cut(&self, who: Option<Public>, but: Option<&Arc<Line>>) {
         let mut old = vec![]; self.lines.lock().unwrap().retain(|l| if l.who() == who && but.is_none_or(|b| !Arc::ptr_eq(b, l)) { old.push(l.clone()); false } else { true });
@@ -117,15 +123,18 @@ impl Room {
 }
 
 async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_channel::Sender<News>, air: Air) -> Result<()> {
-    let store = Store::open(o.dir, o.keyring).await?; let me = store.me()?; let talk = store.talk()?; store.tidy(&talk); let key = Me::from_seed(me.seed)?; let waiting = store.code();
+    let store = Store::open(o.dir, o.keyring).await?; let mut me = store.me()?;
+    // it ended in the middle of a trial: what is left of the test friend goes now
+    if store.tried() { me.pals.clear(); me.intros.clear(); store.save(&me)?; store.rewrite(&Talk::default())?; let _ = store.keep_code(None); store.back()?; }
+    let talk = store.talk()?; store.tidy(&talk); let key = Me::from_seed(me.seed)?; let waiting = store.code();
     let start = talk.mine.len(); let room = Arc::new(Room { start, store, key, setup: o.setup, me: me.into(), talk: talk.into(), out, fresh: watch::channel(0).0, intro: watch::channel(0).0, live: broadcast::channel(64).0, lines: Default::default(), notes: Default::default(), wanted: Default::default(), air, call: Default::default(), show: Default::default(), watch: Default::default(), reached: Default::default(), coming: Default::default(), behind: Default::default() }); room.air.film.here();
     let all: Vec<Public> = { let m = room.me.lock().unwrap(); room.say(News::Ready { name: m.name.clone(), color: m.color, friends: m.pals.iter().map(|p| room.shown(p)).collect(), msgs: room.talk.lock().unwrap().msgs.clone(), keyring: room.store.in_keyring, code: waiting.as_ref().map(|c| (c.0.to_string(), c.1)) }); m.here().map(|p| p.b.who).collect() };
-    for w in all { room.begin(Some(w), None) } if let Some((c, made)) = waiting { room.begin(None, Some((c, if made { Side::A } else { Side::B }))) }
+    for w in all { room.begin(Some(w), None) } room.wait();
     while let Some(d) = todo.recv().await {
         match d {
             Do::Name(n) => { let n = tidy_name(&n); room.me.lock().unwrap().name = n.clone(); room.save(); room.tell(None, Frame::Name(n)) }
             Do::Color(c) => { room.me.lock().unwrap().color = c; room.save() }
-            Do::Invite => { if room.me.lock().unwrap().here().count() + 1 >= MOST { room.say(News::Full); continue } let c = Code::new(); if !room.try_(room.store.keep_code(Some(&(c.clone(), true)))) { continue } room.say(News::Code(c.to_string())); room.begin(None, Some((c, Side::A))) }
+            Do::Invite => { if room.me.lock().unwrap().here().count() + 1 >= MOST { room.say(News::Full); continue } room.invite() }
             // somebody with a code comes into a room; two rooms are never made into one
             Do::Join(c) => { if room.me.lock().unwrap().here().count() > 0 { room.say(News::Full); continue } if !room.try_(room.store.keep_code(Some(&(c.clone(), false)))) { continue } room.begin(None, Some((c, Side::B))) }
             Do::Call(c) => { *room.call.lock().unwrap() = c.clone(); room.tell(None, Frame::Call(c)) }
@@ -135,7 +144,10 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
             Do::Compared(w, y) => { if let Some(p) = room.me.lock().unwrap().pal_mut(&w) { p.b.compared = y } room.save() }
             Do::Forget(Some(w)) => { { let mut m = room.me.lock().unwrap(); if let Some(p) = m.pal_mut(&w) { p.gone = true } m.intros.retain(|i| i.to != w && i.who != w) } room.save(); room.cut(Some(w), None) }
             Do::Back(w) => { let len = room.talk.lock().unwrap().mine.len() as i64; let ok = { let mut m = room.me.lock().unwrap(); let some = m.here().count() + 1 < MOST; match m.pals.iter_mut().find(|p| p.b.who == w && p.gone) { Some(p) if some => { p.gone = false; p.fresh = true; p.from = len; true } _ => false } }; if ok { room.save(); room.begin(Some(w), None) } else { room.say(News::Full) } }
-            Do::Forget(None) => { let _ = room.store.keep_code(None); let all: Vec<_> = room.lines.lock().unwrap().iter().map(|l| l.who()).collect(); for w in all { room.cut(w, None) } room.wanted.lock().unwrap().clear(); *room.reached.lock().unwrap() = 0; { let mut m = room.me.lock().unwrap(); m.pals.clear(); m.intros.clear() } room.save(); let mut t = room.talk.lock().unwrap(); *t = Talk::default(); let r = room.store.rewrite(&t); room.behind.store(r.is_err(), Relaxed); room.try_(r); room.store.tidy(&t) }
+            Do::Forget(None) => room.forget_all(),
+            // the code that waits for a real friend is put away as long as the test friend is here
+            Do::Trial(true) => { if !room.me.lock().unwrap().pals.is_empty() || !room.try_(room.store.aside()) { continue } room.invite() }
+            Do::Trial(false) => { room.forget_all(); if room.try_(room.store.back().map(|_| ())) { room.wait() } }
             Do::Say { room: r, text, answers } => { let text: String = text.chars().take(LONGEST).collect(); let op = room.talk.lock().unwrap().say(r, text, answers, None); room.add(None, op) }
             Do::Send { room: r, name, bytes, picture } => if bytes.len() as u64 > BIGGEST { room.say(News::TooBig) } else { let hash = match room.store.keep(&bytes) { Ok(h) => h, Err(e) => { room.say(News::Broken(e.to_string())); continue } }; let f = File { name: name.chars().take(100).collect(), size: bytes.len() as u64, hash, picture }; let op = room.talk.lock().unwrap().say(r, String::new(), None, Some(f)); room.add(None, op); room.say(News::File(hash, bytes)) },
             Do::Edit(id, text) => { let text = text.chars().take(LONGEST).collect(); room.add(None, Op::Edit { id, text }) }
@@ -154,7 +166,7 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
 /// Finds one friend, talks until the connection ends, and starts looking again. For ever.
 async fn keep_going(room: Arc<Room>, line: Arc<Line>) {
     loop {
-        let one = async { let dht = { let mut n = room.notes.lock().await; match &*n { Some(d) => d.clone(), None => { let d = Link::notes(&(room.setup)())?; *n = Some(d.clone()); d } } }; if (room.setup)().near.is_none() && !dht.bootstrapped().await { *room.notes.lock().await = None; return Err(OFFLINE.into()) }
+        let one = async { let near = (room.setup)().near.is_some(); let dht = if near { Link::notes(&(room.setup)())? } else { let mut n = room.notes.lock().await; match &*n { Some(d) => d.clone(), None => { let d = Link::notes(&(room.setup)())?; *n = Some(d.clone()); d } } }; if !near && !dht.bootstrapped().await { *room.notes.lock().await = None; return Err(OFFLINE.into()) }
             let link = Arc::new(Link::with(room.key.clone(), (room.setup)(), dht)?); *line.end.lock().unwrap() = Some(link.end.clone());
             let (l, r) = (link.clone(), room.clone()); let _eye = Drop_(tokio::spawn(async move { loop { sleep(Duration::from_secs(6)).await; r.say(News::Seen(l.seen_as().await.map(|a| a.ip().to_string()))); sleep(Duration::from_secs(60)).await } }));
             loop {

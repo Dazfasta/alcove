@@ -55,6 +55,11 @@ impl Store {
     pub fn save(&self, m: &Self_) -> Result<()> { write(&self.dir.join("me"), &self.seal("me", &postcard::to_allocvec(m)?)) }
 
     /// A code that is waiting for its friend, so that it still works after a restart. The bool: did we make it?
+    /// A test friend is about to come: the code that waits for a real one is put away. The file also says, after a crash, that there was one.
+    pub fn aside(&self) -> Result<()> { let p = self.dir.join("code"); write(&self.dir.join("trying"), &fs::read(&p).unwrap_or_default())?; let _ = fs::remove_file(p); Ok(()) }
+    /// ... and is back again. False: nothing was put away.
+    pub fn back(&self) -> Result<bool> { let p = self.dir.join("trying"); let Ok(b) = fs::read(&p) else { return Ok(false) }; if !b.is_empty() { write(&self.dir.join("code"), &b)? } fs::remove_file(p)?; Ok(true) }
+    pub fn tried(&self) -> bool { self.dir.join("trying").exists() }
     pub fn code(&self) -> Option<(Code, bool)> { let b = self.unseal("code", &fs::read(self.dir.join("code")).ok()?).ok()?; let (s, made): (String, bool) = postcard::from_bytes(&b).ok()?; Some((Code::read(&s)?, made)) }
     pub fn keep_code(&self, c: Option<&(Code, bool)>) -> Result<()> { let p = self.dir.join("code"); match c { Some((c, made)) => write(&p, &self.seal("code", &postcard::to_allocvec(&(c.to_string(), made))?)), None => { let _ = fs::remove_file(p); Ok(()) } } }
 
