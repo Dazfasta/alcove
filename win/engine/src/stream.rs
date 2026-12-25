@@ -6,7 +6,7 @@ use windows::{Foundation::TypedEventHandler, Graphics::{Capture::*, DirectX::{Di
 
 struct Mine { item: GraphicsCaptureItem, height: u32, fps: u32, go: Option<mpsc::Sender<()>> }
 static PEEK: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
-static MINE: Mutex<Option<Mine>> = Mutex::new(None); static LAST: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None); static WHOLE: AtomicBool = AtomicBool::new(false);
+static MINE: Mutex<Option<Mine>> = Mutex::new(None); static LAST: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None); static WHOLE: AtomicBool = AtomicBool::new(false); static ERA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); /* an old window that closes says nothing about the new one */
 pub static FILM: Mutex<Option<Film>> = Mutex::new(None);
 fn film() -> Option<Film> { FILM.lock().unwrap().clone() }
 /// Bits per second for a good picture.
@@ -17,7 +17,7 @@ fn rate(h: u32, fps: u32) -> u32 { ((h as f64 * h as f64 * 16.0 / 9.0 * fps as f
 /// `item` is a GraphicsCaptureItem, or null.
 pub unsafe fn show(item: *mut c_void, height: u32, fps: u32) -> bool {
     hide(); let item = if item.is_null() { let g = || -> Result<GraphicsCaptureItem> { unsafe { factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)) } }; g().ok() } else { unsafe { windows::core::IUnknown::from_raw_borrowed(&item) }.and_then(|u| u.cast().ok()) }; let Some(item) = item else { return false };
-    let _ = item.Closed(&TypedEventHandler::new(|_, _| { tell(json!({ "is": "showclosed" }), &[]); Ok(()) })); let (tx, rx) = mpsc::channel(); *PEEK.lock().unwrap() = Some(tx); let i2 = item.clone(); let _ = std::thread::Builder::new().name("peek".into()).spawn(move || { let _ = peek(i2, &rx); }); *MINE.lock().unwrap() = Some(Mine { item, height: height.clamp(240, 9999), fps: fps.clamp(5, 60), go: None }); true
+    let era = ERA.fetch_add(1, Relaxed) + 1; let _ = item.Closed(&TypedEventHandler::new(move |_, _| { if ERA.load(Relaxed) == era { tell(json!({ "is": "showclosed" }), &[]) } Ok(()) })); let (tx, rx) = mpsc::channel(); *PEEK.lock().unwrap() = Some(tx); let i2 = item.clone(); let _ = std::thread::Builder::new().name("peek".into()).spawn(move || { let _ = peek(i2, &rx); }); *MINE.lock().unwrap() = Some(Mine { item, height: height.clamp(240, 9999), fps: fps.clamp(5, 60), go: None }); true
 }
 pub fn hide() { PEEK.lock().unwrap().take(); rest(); *MINE.lock().unwrap() = None }
 /// The friend looks away.

@@ -76,6 +76,8 @@ static partial class W
             ["Stream"] = "Strömma",
             ["Stop streaming"] = "Sluta strömma",
             ["LIVE"] = "LIVE",
+            ["Change"] = "Byt",
+            ["Show another screen or window"] = "Visa en annan skärm eller ett annat program",
             ["Watch"] = "Titta",
             ["Join and watch"] = "Gå in och titta",
             ["{} is streaming"] = "{} strömmar",
@@ -536,6 +538,8 @@ static partial class W
             ["Language"] = "Sprache",
             ["Alcove opens again in the new language"] = "Alcove öffnet sich gleich in der neuen Sprache",
             ["You are in a call. Change it when you have left it"] = "Du bist in einem Gespräch. Ändere es, wenn du es verlassen hast",
+            ["Change"] = "Wechseln",
+            ["Show another screen or window"] = "Einen anderen Bildschirm oder ein anderes Fenster zeigen",
         },
         "es" => new()
         {
@@ -802,6 +806,8 @@ static partial class W
             ["Language"] = "Idioma",
             ["Alcove opens again in the new language"] = "Alcove se abre de nuevo en el idioma elegido",
             ["You are in a call. Change it when you have left it"] = "Estás en una llamada. Cámbialo cuando hayas salido",
+            ["Change"] = "Cambiar",
+            ["Show another screen or window"] = "Mostrar otra pantalla o ventana",
         },
         "fr" => new()
         {
@@ -1068,6 +1074,8 @@ static partial class W
             ["Language"] = "Langue",
             ["Alcove opens again in the new language"] = "Alcove se rouvre dans la nouvelle langue",
             ["You are in a call. Change it when you have left it"] = "Tu es en appel. Change-la quand tu l’auras quitté",
+            ["Change"] = "Changer",
+            ["Show another screen or window"] = "Montrer un autre écran ou une autre fenêtre",
         },
         "ar" => new()
         {
@@ -1334,6 +1342,8 @@ static partial class W
             ["Language"] = "اللغة",
             ["Alcove opens again in the new language"] = "سيُفتح Alcove من جديد باللغة الجديدة",
             ["You are in a call. Change it when you have left it"] = "أنت في مكالمة. غيّرها بعد مغادرتها",
+            ["Change"] = "تغيير",
+            ["Show another screen or window"] = "اعرض شاشة أو نافذة أخرى",
         },
         _ => new(),
     };

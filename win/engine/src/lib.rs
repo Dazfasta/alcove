@@ -113,6 +113,6 @@ fn ask(v: &Value) -> Option<Value> { use alcove_core::update; let dir = || std::
 /// Something to stream: a GraphicsCaptureItem from Windows' own dialog. 0: fine.
 /// # Safety
 /// `item` is one, or null for the main screen.
-#[cfg(windows)] #[unsafe(no_mangle)] pub unsafe extern "C" fn alcove_show(item: *mut std::ffi::c_void, height: i32, fps: i32, sound: i32) -> i32 { safely(1, || { *STREAM_SOUND.lock().unwrap() = sound != 0; !unsafe { stream::show(item, height.max(0) as u32, fps.max(0) as u32) } as i32 }) }
+#[cfg(windows)] #[unsafe(no_mangle)] pub unsafe extern "C" fn alcove_show(item: *mut std::ffi::c_void, height: i32, fps: i32, sound: i32) -> i32 { safely(1, || { *STREAM_SOUND.lock().unwrap() = sound != 0; let ok = unsafe { stream::show(item, height.max(0) as u32, fps.max(0) as u32) }; let watched = *HIGH.lock().unwrap(); if ok && watched > 0 { stream::go(watched) } !ok as i32 }) }
 /// The sheet with the friend's pictures, for the window to show.
 #[cfg(windows)] #[unsafe(no_mangle)] pub extern "C" fn alcove_sheet() -> *mut std::ffi::c_void { safely(std::ptr::null_mut(), stream::chain) }

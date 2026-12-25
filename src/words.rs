@@ -70,6 +70,8 @@ const SV: &[(&str, &str)] = &[
     ("Stream", "Strömma"),
     ("Stop streaming", "Sluta strömma"),
     ("LIVE", "LIVE"),
+    ("Change", "Byt"),
+    ("Show another screen or window", "Visa en annan skärm eller ett annat program"),
     ("Watch", "Titta"),
     ("Join and watch", "Gå in och titta"),
     ("{} is streaming", "{} strömmar"),
