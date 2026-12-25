@@ -3,6 +3,7 @@
 ## 0.0.2
 
 - **Ring your friends.** The phone at the top rings everybody who is not in the lounge yet. They see who it is, and answer or decline. The ringtone is Alcove's own, a sound of yours, or none: Settings → Sound. Those who ring and those who are rung both need 0.0.2
+- **Six languages**: English, Swedish, German, Spanish, French and Arabic. Alcove follows your computer, or choose one under Settings → General (on Windows: Settings → Alcove). The translations are not checked by native speakers yet, so tell us if something sounds wrong
 - **LIVE beside your own name** while you stream, and small sounds when a stream begins and ends
 - **A line at the top when nobody can hear you**: your microphone is off, or nothing at all comes from it. One press turns it on, or lets you choose another
 - **Updates inside the app**, on Linux and Windows. Alcove tells you when there is a new version, and one press fetches it, puts it in place and opens it again.
@@ -13,6 +14,7 @@
 - **Linux: a symbol in the top bar**, as on Windows. Open Alcove from there, or press Quit to end it completely. (GNOME needs the AppIndicator extension for it; Ubuntu has it already)
 - **Linux: the window no longer freezes when somebody starts to watch your stream.** An app with a paused sound could hold it up for half a minute
 - Linux: "Look around on your own" is now "Try it with a test friend", and stays in the same window. The friend answers you and shows you around, and one press takes it all away again. It used to open two more windows
+- **Linux: Alcove could crash** when you clicked in the chat after deleting a message, or after using any other button that comes up over one
 - Linux: the page with the number to compare is as tall as it has to be. Its last buttons were cut off
 - Linux: Quit ends Alcove at once, whatever is open
 

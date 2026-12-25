@@ -21,7 +21,7 @@ class Stage
     [DllImport("alcove_engine")] static extern IntPtr alcove_sheet();
     [ComImport, Guid("63AAD0B8-7C24-40FF-85A8-640D944CC325"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ISwapChainPanelNative { [PreserveSig] int SetSwapChain(IntPtr chain); }
     static readonly int[] Heights = { 9999, 1440, 1080, 720 }; static readonly int[] Rates = { 60, 30 };
-    readonly Main win; readonly Call call; public readonly Grid All = new(); readonly Border bar, frame; readonly SwapChainPanel panel = new(); readonly TextBlock barText = Text(""), tag = Text("", 12.5, true); readonly Button watch, full; readonly Border glassTop, glass; readonly Slider volume; readonly ComboBox quality; readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromSeconds(1) }, rest = new() { Interval = TimeSpan.FromSeconds(2.6) };
+    readonly Main win; readonly Call call; public readonly Grid All = new(); readonly Border bar, frame; readonly SwapChainPanel panel = new() { FlowDirection = FlowDirection.LeftToRight }; readonly TextBlock barText = Text(""), tag = Text("", 12.5, true); readonly Button watch, full; readonly Border glassTop, glass; readonly Slider volume; readonly ComboBox quality; readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromSeconds(1) }, rest = new() { Interval = TimeSpan.FromSeconds(2.6) };
     public readonly StackPanel MineRow; readonly TextBlock mineText = Text("", 13);
     /// <summary>Whose stream is on.</summary>
     public string Watching { get; private set; } public bool Mine { get; private set; } public bool Wide { get; private set; } List<string> viewers = new(); int seconds; Mate Offer => win.Here.FirstOrDefault(m => m.Shows); public string Way = ""; public int Fps, Tall;

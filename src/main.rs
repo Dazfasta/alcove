@@ -23,14 +23,16 @@ fn main() -> gtk::glib::ExitCode {
     // a stream is unpacked with OpenGL; drawn with the same, the pictures never leave the graphics card
     if std::env::var_os("GSK_RENDERER").is_none() { unsafe { std::env::set_var("GSK_RENDERER", if gtk::minor_version() >= 18 { "gl" } else { "ngl" }) } }
     let own = std::env::var_os("ALCOVE_HOME").map(std::path::PathBuf::from); let flags = if own.is_some() { gtk::gio::ApplicationFlags::NON_UNIQUE } else { gtk::gio::ApplicationFlags::empty() };
+    let home = own.clone().unwrap_or_else(|| gtk::glib::user_data_dir().join("alcove")); words::speak(&home);
     let app = adw::Application::builder().application_id("io.github.dazfasta.Alcove").flags(flags).build();
     app.connect_startup(|_| {
+        gtk::Widget::set_default_direction(if words::from_the_right() { gtk::TextDirection::Rtl } else { gtk::TextDirection::Ltr });
         let css = gtk::CssProvider::new(); css.load_from_string(include_str!("style.css"));
         gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().expect("a screen"), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     });
     app.connect_activate(move |app| {
         if let Some(w) = app.active_window().or_else(|| app.windows().into_iter().next()) { return w.present() }
-        let keyring = own.is_none(); let home = own.clone().unwrap_or_else(|| gtk::glib::user_data_dir().join("alcove"));
+        let (keyring, home) = (own.is_none(), home.clone());
         let w = window::Alcove::new(app, home, keyring, || alcove_core::link::Setup { port: std::env::var("ALCOVE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0), bootstrap: std::env::var("ALCOVE_BOOT").ok().map(|b| vec![b]), near: trial::folder(), ..Default::default() });
         if keyring || cfg!(feature = "film") { tray::show(&w) }          // a trial window has no symbol of its own
         #[cfg(feature = "film")] film::run(&w);

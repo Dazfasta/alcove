@@ -1,0 +1,263 @@
+General	Allgemein
+New versions	Neue Versionen
+Chat, voice and streaming	Chat, Sprache und Streaming
+Tell me about new versions	Über neue Versionen informieren
+Asks GitHub twice a day. GitHub sees your address, but nothing else about you	Fragt zweimal am Tag bei GitHub nach. GitHub sieht deine Adresse, aber sonst nichts über dich
+Look now	Jetzt suchen
+The version you have	Deine Version
+Update	Aktualisieren
+Alcove {} is here	Alcove {} ist da
+Alcove is updated to {}	Alcove wurde auf {} aktualisiert
+You have the newest one	Du hast die neueste Version
+GitHub did not answer. Try again later	GitHub hat nicht geantwortet. Versuche es später noch einmal
+You are in a call. Update when you have left it	Du bist in einem Gespräch. Aktualisiere, wenn du es verlassen hast
+Fetching: {} %	Wird geladen: {} %
+Putting it in place	Wird eingerichtet
+The update did not work	Die Aktualisierung hat nicht geklappt
+Try again	Noch einmal versuchen
+Watching: {}	Sehen zu: {}
+No viewers yet	Noch keine Zuschauer
+Waiting for the others	Warten auf die anderen
+{} here	{} hier
+Removed	Entfernt
+Let in again	Wieder hereinlassen
+You have removed {}. What was said is still there. If you let them in again, they do not see what they missed.	Du hast {} entfernt. Was gesagt wurde, ist noch da. Wenn du die Person wieder hereinlässt, sieht sie nicht, was sie verpasst hat.
+Really? Only you stop seeing them	Wirklich? Nur du siehst die Person dann nicht mehr
+{} let {} in	{} hat {} hereingelassen
+Everybody in the room meets the new one, and can see their address. The new one sees only what is written from now on.	Alle im Raum lernen die neue Person kennen und können ihre Adresse sehen. Sie sieht nur, was ab jetzt geschrieben wird.
+Who is here, and the number to compare	Wer hier ist, und die Nummer zum Vergleichen
+Watch this stream	Diesen Stream ansehen
+Nobody can hear you yet	Noch kann dich niemand hören
+You get answers and a small tour. Nothing is kept	Du bekommst Antworten und eine kleine Führung. Nichts wird gespeichert
+You are trying Alcove with a test friend. Nothing is kept	Du probierst Alcove mit einem Testfreund aus. Nichts wird gespeichert
+Stop trying	Test beenden
+Hi! I am a test friend. Write something to me.	Hallo! Ich bin ein Testfreund. Schreib mir etwas.
+That is all there is to it. Hold the pointer over a message to answer, react, edit or delete it.	Mehr ist es nicht. Halte den Mauszeiger über eine Nachricht, um zu antworten, zu reagieren, sie zu bearbeiten oder zu löschen.
+Drag a picture here to send it. Only the two of us can see it.	Zieh ein Bild hierher, um es zu senden. Nur wir beide können es sehen.
+Press {} to the left to talk. I come along.	Drücke links auf {}, um zu sprechen. Ich komme mit.
+Here you talk with your friends. The buttons at the bottom left are for the microphone, your screen, small sounds and music.	Hier sprichst du mit deinen Freunden. Die Knöpfe unten links sind für Mikrofon, Bildschirm, kleine Klänge und Musik.
+Try it with a test friend	Mit einem Testfreund ausprobieren
+Test friend	Testfreund
+Test your microphone	Mikrofon testen
+Show earlier messages	Frühere Nachrichten anzeigen
+Search (Ctrl+F)	Suchen (Strg+F)
+Search in everything you have written	In allem suchen, was ihr geschrieben habt
+Nothing found	Nichts gefunden
+Microphone	Mikrofon
+What the others hear you through	Worüber die anderen dich hören
+Speakers	Lautsprecher
+Where you hear the others	Wo du die anderen hörst
+Try	Testen
+Hear yourself	Dich selbst hören
+Say something, and you hear it a second later. Nobody else does	Sag etwas, und du hörst es eine Sekunde später. Sonst hört es niemand
+Small sounds	Kleine Klänge
+When somebody comes, goes, writes or goes live	Wenn jemand kommt, geht, schreibt oder live geht
+Stay when the window is closed	Weiterlaufen, wenn das Fenster geschlossen ist
+So that messages arrive. A call always ends when you close the window	Damit Nachrichten ankommen. Ein Gespräch endet immer, wenn du das Fenster schließt
+Start with the computer	Mit dem Computer starten
+Without opening the window	Ohne das Fenster zu öffnen
+Quit	Beenden
+Quit Alcove	Alcove beenden
+Completely. You can also press Ctrl+Q	Vollständig. Du kannst auch Strg+Q drücken
+Privacy	Privatsphäre
+Same as the system	Wie im System
+You are in a call. The others can tell you how you sound	Du bist in einem Gespräch. Die anderen können dir sagen, wie du klingst
+Alcove is still here	Alcove ist noch da
+Messages arrive although the window is closed. Ctrl+Q quits completely, and you can change it in the settings	Nachrichten kommen an, obwohl das Fenster geschlossen ist. Strg+Q beendet ganz, und in den Einstellungen kannst du das ändern
+Stream	Streamen
+Stop streaming	Stream beenden
+LIVE	LIVE
+Watch	Ansehen
+Join and watch	Beitreten und ansehen
+{} is streaming	{} streamt
+Is streaming	Streamt gerade
+{} is watching	{} sieht zu
+Nobody here has an Alcove that can show a stream	Niemand hier hat ein Alcove, das einen Stream zeigen kann
+Volume of the stream	Lautstärke des Streams
+Best	Beste
+Quality. Choose a lower one if it stutters	Qualität. Wähle eine niedrigere, wenn es ruckelt
+Full screen	Vollbild
+Stop watching	Nicht mehr ansehen
+You choose a screen or a window in the next step. Nothing is sent until somebody watches.	Im nächsten Schritt wählst du einen Bildschirm oder ein Fenster. Nichts wird gesendet, bis jemand zusieht.
+As it is	Wie es ist
+Quality	Qualität
+Higher is sharper, and needs faster internet	Höher ist schärfer und braucht schnelleres Internet
+Movement	Bewegung
+60 for games, 30 is enough for text	60 für Spiele, 30 reicht für Text
+Sound	Ton
+The voices of the others are never sent back	Die Stimmen der anderen werden nie zurückgesendet
+Choose what to show	Wähle, was du zeigen willst
+Everything I hear	Alles, was ich höre
+No sound	Kein Ton
+Watching a stream	Sieht einen Stream an
+Your desktop cannot share the screen	Dein Desktop kann den Bildschirm nicht teilen
+Nothing has arrived yet	Noch ist nichts angekommen
+The stream ended	Der Stream ist zu Ende
+pw-dump is missing, so the sound cannot be shared	pw-dump fehlt, deshalb kann der Ton nicht geteilt werden
+This computer cannot pack the stream. Install the GStreamer plugins for your graphics card.	Dieser Computer kann den Stream nicht packen. Installiere die GStreamer-Plugins für deine Grafikkarte.
+This computer cannot unpack the stream. Install gst-libav or the GStreamer plugins for your graphics card.	Dieser Computer kann den Stream nicht entpacken. Installiere gst-libav oder die GStreamer-Plugins für deine Grafikkarte.
+Clean up the microphone	Mikrofon bereinigen
+Takes away noise and echo. Turn it off if your voice sounds strange	Entfernt Rauschen und Echo. Schalte es aus, wenn deine Stimme seltsam klingt
+Voice	Sprache
+Lounge	Lounge
+Join	Beitreten
+In voice	Im Gespräch
+Leave	Verlassen
+Mute	Stummschalten
+You are streaming	Du streamst
+Your microphone is off. Nobody hears you	Dein Mikrofon ist aus. Niemand hört dich
+Turn on	Einschalten
+Nothing is heard from your microphone. Is it plugged in, and switched on?	Von deinem Mikrofon kommt nichts. Ist es angeschlossen und eingeschaltet?
+Choose microphone	Mikrofon wählen
+Ring	Anrufen
+is ringing you	ruft dich an
+Decline	Ablehnen
+Nobody answered	Niemand hat geantwortet
+{} cannot talk right now	{} kann gerade nicht sprechen
+You missed a call	Du hast einen Anruf verpasst
+Ringtone	Klingelton
+When somebody rings you	Wenn dich jemand anruft
+Alcove's own	Der von Alcove
+A sound of your own	Ein eigener Klang
+None	Keiner
+Listen	Anhören
+Stop ringing	Nicht mehr anrufen
+Ring {}	{} anrufen
+Ring everybody who is not in the lounge	Alle anrufen, die nicht in der Lounge sind
+Everybody is in the lounge already	Alle sind schon in der Lounge
+Nobody to ring right now	Gerade ist niemand da, den du anrufen kannst
+Ringing {}	{} wird angerufen
+Unmute	Stummschaltung aufheben
+Turn off all sound	Allen Ton ausschalten
+Soundboard	Soundboard
+Listen together	Gemeinsam hören
+Stop	Stopp
+Volume	Lautstärke
+Is in the lounge	Ist in der Lounge
+Waiting for {}	Warten auf {}
+{} needs the newest Alcove for voice	{} braucht für Sprache das neueste Alcove
+Right-click to remove	Rechtsklick zum Entfernen
+Add a sound	Klang hinzufügen
+Start some music first, for example in Spotify, and open this again. Or play a file.	Starte zuerst Musik, zum Beispiel in Spotify, und öffne dies noch einmal. Oder spiele eine Datei ab.
+The others hear only what you choose here	Die anderen hören nur, was du hier wählst
+Play a file	Datei abspielen
+Sounds	Klänge
+The microphone or the speakers cannot be opened	Mikrofon oder Lautsprecher lassen sich nicht öffnen
+That sound is too big. 8 MB is the most.	Dieser Klang ist zu groß. Höchstens 8 MB.
+Cancel the code	Code zurückziehen
+Show the code	Code anzeigen
+Show	Anzeigen
+general	allgemein
+games	spiele
+pictures	bilder
+Connected	Verbunden
+Encrypted	Verschlüsselt
+Nobody else can read this	Niemand sonst kann das lesen
+Message #{}	Nachricht an #{}
+Send	Senden
+Emoji	Emoji
+Add a file	Datei hinzufügen
+You	Du
+Friend	Freund
+Settings	Einstellungen
+People	Personen
+{} is writing	{} schreibt
+Today	Heute
+This is the start of #{}	Hier beginnt #{}
+Links are only text. Nothing is contacted until you click.	Links sind nur Text. Nichts wird kontaktiert, bis du klickst.
+Cancel	Abbrechen
+To the latest	Zur neuesten
+React	Reagieren
+Answer	Antworten
+Copy	Kopieren
+Edit	Bearbeiten
+Delete	Löschen
+Edited	Bearbeitet
+Answering	Antwort an
+yourself	dich selbst
+Editing	Bearbeiten
+Esc to cancel	Esc zum Abbrechen
+Add a friend	Freund hinzufügen
+Close	Schließen
+Colour	Farbe
+For buttons and what is chosen	Für Knöpfe und Ausgewähltes
+Keep still	Ruhig bleiben
+No animations	Keine Animationen
+Links	Links
+Always only text. No previews, and nothing is contacted until you click	Immer nur Text. Keine Vorschau, und nichts wird kontaktiert, bis du klickst
+Blue	Blau
+Mint	Minze
+Rose	Rosa
+Amber	Bernstein
+Violet	Violett
+Channels	Kanäle
+Yesterday	Gestern
+Looking	Suche läuft
+Looking (is the internet on?)	Suche läuft (ist das Internet an?)
+Starting	Startet
+Connecting	Verbindet
+Found! Connecting	Gefunden! Verbindet
+Here	Hier
+Not here	Nicht hier
+Something is wrong	Etwas stimmt nicht
+New message	Neue Nachricht
+Compare the number	Nummer vergleichen
+Encrypted. Compare the number once to be sure that nobody sits in between	Verschlüsselt. Vergleicht die Nummer einmal, um sicher zu sein, dass niemand dazwischen sitzt
+Read it out to {}, for example in a call. It has to be the same on both sides.	Lies sie {} vor, zum Beispiel am Telefon. Sie muss auf beiden Seiten gleich sein.
+That is not a whole code. Copy all of it and try again.	Das ist kein ganzer Code. Kopiere ihn vollständig und versuche es noch einmal.
+Really? The whole conversation is deleted	Wirklich? Das ganze Gespräch wird gelöscht
+Remove	Entfernen
+Empty the room	Raum leeren
+Removes everybody and the whole conversation on this computer	Entfernt alle und das ganze Gespräch von diesem Computer
+Encrypted. The key is in your system's keyring	Verschlüsselt. Der Schlüssel liegt im Schlüsselbund deines Systems
+Encrypted, but the key lies in a file, as there is no keyring here	Verschlüsselt, aber der Schlüssel liegt in einer Datei, weil es hier keinen Schlüsselbund gibt
+Peer-to-peer chat, voice and streaming	Peer-to-Peer-Chat, Sprache und Streaming
+No server, no account, no ads, no previews. Only you and your friends can read what you write.	Kein Server, kein Konto, keine Werbung, keine Vorschau. Nur du und deine Freunde können lesen, was ihr schreibt.
+Your name	Dein Name
+What the others see	Was die anderen sehen
+Your address	Deine Adresse
+This is what everybody in the room can see. Turn on a VPN first if you want to hide it	Das können alle im Raum sehen. Schalte vorher ein VPN ein, wenn du es verbergen willst
+Your history	Dein Verlauf
+What should the others call you?	Wie sollen dich die anderen nennen?
+One of you makes a code and sends it to the other. You only need it once.	Einer von euch erstellt einen Code und schickt ihn dem anderen. Ihr braucht ihn nur einmal.
+Make a code	Code erstellen
+I have a code	Ich habe einen Code
+Send the code to your friend, and only to your friend. The code works until you have found each other, also if you close Alcove in between.	Schick den Code deinem Freund, und nur deinem Freund. Er gilt, bis ihr euch gefunden habt, auch wenn du Alcove zwischendurch schließt.
+Waiting for your friend	Warten auf deinen Freund
+Looking for the one who made the code. Your friend has to have Alcove open too.	Suche nach der Person, die den Code erstellt hat. Auch dein Freund muss Alcove geöffnet haben.
+Paste the code you got	Füge den Code ein, den du bekommen hast
+Connect	Verbinden
+Compare this number	Vergleicht diese Nummer
+If it is different, somebody sits in between. Remove them and start again.	Wenn sie verschieden ist, sitzt jemand dazwischen. Entferne die Person und fange neu an.
+It is the same	Sie ist gleich
+Later	Später
+The room is full. There is room for eight.	Der Raum ist voll. Es ist Platz für acht.
+That could not be read. A folder has to be packed into one file first.	Das konnte nicht gelesen werden. Ein Ordner muss zuerst in eine Datei gepackt werden.
+It could not be saved there.	Dort konnte nicht gespeichert werden.
+That program cannot be heard	Dieses Programm kann nicht gehört werden
+This computer cannot pack the stream	Dieser Computer kann den Stream nicht packen
+Open Alcove	Alcove öffnen
+the file is not the one that was signed	die Datei ist nicht die, die signiert wurde
+Install	Installieren
+Uninstall	Deinstallieren
+Installing: {} %	Wird installiert: {} %
+Removing	Wird entfernt
+Shortcut on the desktop	Verknüpfung auf dem Desktop
+Version {}	Version {}
+Alcove is installed	Alcove ist installiert
+You find it in the Start menu	Du findest es im Startmenü
+It did not work	Es hat nicht geklappt
+There is something else in the folder already	In dem Ordner liegt schon etwas anderes
+Uninstall Alcove?	Alcove deinstallieren?
+Alcove is gone	Alcove ist entfernt
+Delete friends and history too	Auch Freunde und Verlauf löschen
+Your friends and what you have written stay on this computer, in case you install it again.	Deine Freunde und was ihr geschrieben habt bleiben auf diesem Computer, falls du es wieder installierst.
+Your friends and everything you have written are deleted from this computer. This cannot be undone.	Deine Freunde und alles, was ihr geschrieben habt, werden von diesem Computer gelöscht. Das lässt sich nicht rückgängig machen.
+That file cannot be played	Diese Datei kann nicht abgespielt werden
+That file is too big. 100 MB is the most.	Diese Datei ist zu groß. Höchstens 100 MB.
+Save	Speichern
+the key to your history is not in the keyring	der Schlüssel zu deinem Verlauf ist nicht im Schlüsselbund
+the history cannot be opened with this key	der Verlauf lässt sich mit diesem Schlüssel nicht öffnen
+Language	Sprache
+Alcove opens again in the new language	Alcove öffnet sich gleich in der neuen Sprache
+You are in a call. Change it when you have left it	Du bist in einem Gespräch. Ändere es, wenn du es verlassen hast

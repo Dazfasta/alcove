@@ -18,7 +18,8 @@ using System.Windows.Forms;
 class Splash : Form
 {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int size);
-    static readonly bool Sv = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "sv"; readonly float s; readonly Image pic; public int Part;
+    static string Say(string en, string sv, string de, string es, string fr, string ar) { switch (CultureInfo.CurrentUICulture.TwoLetterISOLanguageName) { case "sv": return sv; case "de": return de; case "es": return es; case "fr": return fr; case "ar": return ar; default: return en; } }
+    readonly float s; readonly Image pic; public int Part;
     public Splash()
     {
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) s = g.DpiX / 96f; using (var f = Assembly.GetExecutingAssembly().GetManifestResourceStream("alcove.ico")) using (var i = new Icon(f, 256, 256)) pic = i.ToBitmap();
@@ -28,7 +29,7 @@ class Splash : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(pic, 188 * s, 40 * s, 104 * s, 104 * s); var mid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
-        using (var f = new Font("Segoe UI Semibold", 19.5f)) TextRenderer.DrawText(g, "Alcove", f, new Rectangle(0, (int)(156 * s), Width, (int)(40 * s)), Color.White, mid); using (var f = new Font("Segoe UI", 10f)) TextRenderer.DrawText(g, (Sv ? "Packar upp" : "Unpacking") + ": " + Part + " %", f, new Rectangle(0, (int)(330 * s), Width, (int)(26 * s)), Color.FromArgb(157, 163, 184), mid);
+        using (var f = new Font("Segoe UI Semibold", 19.5f)) TextRenderer.DrawText(g, "Alcove", f, new Rectangle(0, (int)(156 * s), Width, (int)(40 * s)), Color.White, mid); using (var f = new Font("Segoe UI", 10f)) TextRenderer.DrawText(g, Say("Unpacking", "Packar upp", "Wird entpackt", "Descomprimiendo", "Décompression", "جارٍ فك الضغط") + ": " + Part + " %", f, new Rectangle(0, (int)(330 * s), Width, (int)(26 * s)), Color.FromArgb(157, 163, 184), mid);
         Bar(g, 300, Color.FromArgb(52, 56, 74)); Bar(g, 3f * Part, Color.FromArgb(128, 148, 255));
     }
     void Bar(Graphics g, float w, Color c) { if (w < 4) return; using (var p = new Pen(c, 4 * s) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawLine(p, 92 * s, 316 * s, (92 + w - 4) * s, 316 * s); }
@@ -53,7 +54,7 @@ class Splash : Form
             };
             if (win == null) work(); else { win.Shown += delegate { new Thread(work) { IsBackground = true }.Start(); }; win.FormClosing += delegate(object o, FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing) e.Cancel = true; }; Application.Run(win); }
         }
-        if (wrong != null) { if (quiet) Console.Error.WriteLine(wrong); else MessageBox.Show((Sv ? "Det gick inte" : "It did not work") + ": " + wrong, "Alcove", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+        if (wrong != null) { if (quiet) Console.Error.WriteLine(wrong); else MessageBox.Show(Say("It did not work", "Det gick inte", "Es hat nicht geklappt", "No funcionó", "Cela n’a pas fonctionné", "لم ينجح الأمر") + ": " + wrong, "Alcove", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
         return code;
     }
     static void Unpack(string dir, Action<int> say)

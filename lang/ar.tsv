@@ -1,0 +1,263 @@
+General	عام
+New versions	الإصدارات الجديدة
+Chat, voice and streaming	دردشة وصوت وبث
+Tell me about new versions	أخبرني بالإصدارات الجديدة
+Asks GitHub twice a day. GitHub sees your address, but nothing else about you	يسأل GitHub مرتين في اليوم. يرى GitHub عنوانك فقط، ولا شيء آخر عنك
+Look now	ابحث الآن
+The version you have	الإصدار الذي لديك
+Update	تحديث
+Alcove {} is here	وصل Alcove {}
+Alcove is updated to {}	تم تحديث Alcove إلى {}
+You have the newest one	لديك أحدث إصدار
+GitHub did not answer. Try again later	لم يستجب GitHub. حاول لاحقًا
+You are in a call. Update when you have left it	أنت في مكالمة. حدّث بعد مغادرتها
+Fetching: {} %	جارٍ التنزيل: {} %
+Putting it in place	جارٍ التثبيت
+The update did not work	لم ينجح التحديث
+Try again	حاول مرة أخرى
+Watching: {}	يشاهد: {}
+No viewers yet	لا مشاهدين بعد
+Waiting for the others	في انتظار الآخرين
+{} here	{} هنا
+Removed	تمت الإزالة
+Let in again	السماح بالدخول مجددًا
+You have removed {}. What was said is still there. If you let them in again, they do not see what they missed.	لقد أزلت {}. ما قيل لا يزال موجودًا. إذا سمحت بالدخول مجددًا فلن يظهر لهم ما فاتهم.
+Really? Only you stop seeing them	هل أنت متأكد؟ أنت وحدك لن تراهم بعد الآن
+{} let {} in	{} أدخل {}
+Everybody in the room meets the new one, and can see their address. The new one sees only what is written from now on.	يتعرف كل من في الغرفة على العضو الجديد ويمكنهم رؤية عنوانه. ولا يرى العضو الجديد إلا ما يُكتب من الآن فصاعدًا.
+Who is here, and the number to compare	من هنا، والرقم للمقارنة
+Watch this stream	شاهد هذا البث
+Nobody can hear you yet	لا أحد يسمعك بعد
+You get answers and a small tour. Nothing is kept	تحصل على ردود وجولة قصيرة. لا يُحفظ شيء
+You are trying Alcove with a test friend. Nothing is kept	أنت تجرب Alcove مع صديق تجريبي. لا يُحفظ شيء
+Stop trying	إنهاء التجربة
+Hi! I am a test friend. Write something to me.	مرحبًا! أنا صديق تجريبي. اكتب لي شيئًا.
+That is all there is to it. Hold the pointer over a message to answer, react, edit or delete it.	الأمر بهذه البساطة. ضع المؤشر فوق رسالة للرد عليها أو التفاعل معها أو تعديلها أو حذفها.
+Drag a picture here to send it. Only the two of us can see it.	اسحب صورة إلى هنا لإرسالها. نحن الاثنان فقط نراها.
+Press {} to the left to talk. I come along.	اضغط على {} في الجانب للتحدث. سآتي معك.
+Here you talk with your friends. The buttons at the bottom left are for the microphone, your screen, small sounds and music.	هنا تتحدث مع أصدقائك. الأزرار في الأسفل بجانب القنوات هي للميكروفون وشاشتك والأصوات القصيرة والموسيقى.
+Try it with a test friend	جرّب مع صديق تجريبي
+Test friend	صديق تجريبي
+Test your microphone	اختبر الميكروفون
+Show earlier messages	عرض الرسائل السابقة
+Search (Ctrl+F)	بحث (Ctrl+F)
+Search in everything you have written	ابحث في كل ما كتبتموه
+Nothing found	لم يُعثر على شيء
+Microphone	الميكروفون
+What the others hear you through	ما يسمعك الآخرون من خلاله
+Speakers	السماعات
+Where you hear the others	حيث تسمع الآخرين
+Try	تجربة
+Hear yourself	اسمع نفسك
+Say something, and you hear it a second later. Nobody else does	قل شيئًا وستسمعه بعد ثانية. لا أحد غيرك يسمعه
+Small sounds	أصوات قصيرة
+When somebody comes, goes, writes or goes live	عندما يأتي أحد أو يغادر أو يكتب أو يبدأ بثًا
+Stay when the window is closed	البقاء عند إغلاق النافذة
+So that messages arrive. A call always ends when you close the window	لكي تصل الرسائل. تنتهي المكالمة دائمًا عند إغلاق النافذة
+Start with the computer	البدء مع تشغيل الحاسوب
+Without opening the window	دون فتح النافذة
+Quit	إنهاء
+Quit Alcove	إنهاء Alcove
+Completely. You can also press Ctrl+Q	بالكامل. يمكنك أيضًا الضغط على Ctrl+Q
+Privacy	الخصوصية
+Same as the system	مثل النظام
+You are in a call. The others can tell you how you sound	أنت في مكالمة. يمكن للآخرين إخبارك كيف يبدو صوتك
+Alcove is still here	Alcove لا يزال هنا
+Messages arrive although the window is closed. Ctrl+Q quits completely, and you can change it in the settings	تصل الرسائل حتى والنافذة مغلقة. Ctrl+Q ينهيه بالكامل، ويمكنك تغيير ذلك في الإعدادات
+Stream	بث
+Stop streaming	إيقاف البث
+LIVE	مباشر
+Watch	شاهد
+Join and watch	انضم وشاهد
+{} is streaming	{} يبث الآن
+Is streaming	يبث الآن
+{} is watching	{} يشاهد
+Nobody here has an Alcove that can show a stream	لا أحد هنا لديه إصدار Alcove يمكنه عرض البث
+Volume of the stream	صوت البث
+Best	الأفضل
+Quality. Choose a lower one if it stutters	الجودة. اختر جودة أقل إذا تقطّع البث
+Full screen	ملء الشاشة
+Stop watching	إيقاف المشاهدة
+You choose a screen or a window in the next step. Nothing is sent until somebody watches.	تختار شاشة أو نافذة في الخطوة التالية. لا يُرسل شيء حتى يشاهد أحد.
+As it is	كما هي
+Quality	الجودة
+Higher is sharper, and needs faster internet	الأعلى أوضح، ويحتاج إلى إنترنت أسرع
+Movement	الحركة
+60 for games, 30 is enough for text	60 للألعاب، و30 تكفي للنصوص
+Sound	الصوت
+The voices of the others are never sent back	لا تُعاد أصوات الآخرين إليهم أبدًا
+Choose what to show	اختر ما تريد عرضه
+Everything I hear	كل ما أسمعه
+No sound	بلا صوت
+Watching a stream	يشاهد بثًا
+Your desktop cannot share the screen	سطح المكتب لديك لا يمكنه مشاركة الشاشة
+Nothing has arrived yet	لم يصل شيء بعد
+The stream ended	انتهى البث
+pw-dump is missing, so the sound cannot be shared	pw-dump غير موجود، لذلك لا يمكن مشاركة الصوت
+This computer cannot pack the stream. Install the GStreamer plugins for your graphics card.	لا يستطيع هذا الحاسوب ترميز البث. ثبّت إضافات GStreamer لبطاقة الرسوميات لديك.
+This computer cannot unpack the stream. Install gst-libav or the GStreamer plugins for your graphics card.	لا يستطيع هذا الحاسوب فك ترميز البث. ثبّت gst-libav أو إضافات GStreamer لبطاقة الرسوميات لديك.
+Clean up the microphone	تنقية الميكروفون
+Takes away noise and echo. Turn it off if your voice sounds strange	يزيل الضجيج والصدى. أوقفه إذا بدا صوتك غريبًا
+Voice	الصوت
+Lounge	المجلس
+Join	انضم
+In voice	في مكالمة
+Leave	مغادرة
+Mute	كتم
+You are streaming	أنت تبث الآن
+Your microphone is off. Nobody hears you	الميكروفون مغلق. لا أحد يسمعك
+Turn on	تشغيل
+Nothing is heard from your microphone. Is it plugged in, and switched on?	لا يُسمع شيء من الميكروفون. هل هو موصول ومشغّل؟
+Choose microphone	اختر الميكروفون
+Ring	اتصال
+is ringing you	يتصل بك
+Decline	رفض
+Nobody answered	لم يرد أحد
+{} cannot talk right now	{} لا يستطيع التحدث الآن
+You missed a call	فاتتك مكالمة
+Ringtone	نغمة الرنين
+When somebody rings you	عندما يتصل بك أحد
+Alcove's own	نغمة Alcove
+A sound of your own	صوت من اختيارك
+None	بدون
+Listen	استمع
+Stop ringing	إيقاف الاتصال
+Ring {}	اتصل بـ {}
+Ring everybody who is not in the lounge	اتصل بكل من ليس في المجلس
+Everybody is in the lounge already	الجميع في المجلس بالفعل
+Nobody to ring right now	لا أحد للاتصال به الآن
+Ringing {}	جارٍ الاتصال بـ {}
+Unmute	إلغاء الكتم
+Turn off all sound	إيقاف كل الأصوات
+Soundboard	لوحة الأصوات
+Listen together	استمعوا معًا
+Stop	إيقاف
+Volume	مستوى الصوت
+Is in the lounge	في المجلس الآن
+Waiting for {}	في انتظار {}
+{} needs the newest Alcove for voice	{} يحتاج إلى أحدث إصدار من Alcove للصوت
+Right-click to remove	انقر بالزر الأيمن للإزالة
+Add a sound	إضافة صوت
+Start some music first, for example in Spotify, and open this again. Or play a file.	شغّل موسيقى أولًا، في Spotify مثلًا، ثم افتح هذا مجددًا. أو شغّل ملفًا.
+The others hear only what you choose here	لا يسمع الآخرون إلا ما تختاره هنا
+Play a file	تشغيل ملف
+Sounds	الأصوات
+The microphone or the speakers cannot be opened	تعذر فتح الميكروفون أو السماعات
+That sound is too big. 8 MB is the most.	هذا الصوت كبير جدًا. الحد الأقصى 8 ميغابايت.
+Cancel the code	إلغاء الرمز
+Show the code	عرض الرمز
+Show	عرض
+general	عام
+games	ألعاب
+pictures	صور
+Connected	متصل
+Encrypted	مشفّر
+Nobody else can read this	لا أحد غيركم يمكنه قراءة هذا
+Message #{}	رسالة في #{}
+Send	إرسال
+Emoji	رموز تعبيرية
+Add a file	إضافة ملف
+You	أنت
+Friend	صديق
+Settings	الإعدادات
+People	الأشخاص
+{} is writing	{} يكتب
+Today	اليوم
+This is the start of #{}	هنا تبدأ #{}
+Links are only text. Nothing is contacted until you click.	الروابط نص فقط. لا يتم الاتصال بأي شيء حتى تنقر.
+Cancel	إلغاء
+To the latest	إلى الأحدث
+React	تفاعل
+Answer	رد
+Copy	نسخ
+Edit	تعديل
+Delete	حذف
+Edited	معدّلة
+Answering	رد على
+yourself	نفسك
+Editing	تعديل
+Esc to cancel	Esc للإلغاء
+Add a friend	أضف صديقًا
+Close	إغلاق
+Colour	اللون
+For buttons and what is chosen	للأزرار وما تم اختياره
+Keep still	بلا حركة
+No animations	بدون رسوم متحركة
+Links	الروابط
+Always only text. No previews, and nothing is contacted until you click	نص فقط دائمًا. لا معاينات، ولا يتم الاتصال بأي شيء حتى تنقر
+Blue	أزرق
+Mint	نعناعي
+Rose	وردي
+Amber	كهرماني
+Violet	بنفسجي
+Channels	القنوات
+Yesterday	أمس
+Looking	جارٍ البحث
+Looking (is the internet on?)	جارٍ البحث (هل الإنترنت يعمل؟)
+Starting	جارٍ البدء
+Connecting	جارٍ الاتصال
+Found! Connecting	تم العثور! جارٍ الاتصال
+Here	هنا
+Not here	ليس هنا
+Something is wrong	حدث خطأ ما
+New message	رسالة جديدة
+Compare the number	قارن الرقم
+Encrypted. Compare the number once to be sure that nobody sits in between	مشفّر. قارنا الرقم مرة واحدة للتأكد من أنه لا أحد يتنصت بينكما
+Read it out to {}, for example in a call. It has to be the same on both sides.	اقرأه على {}، في مكالمة مثلًا. يجب أن يكون متطابقًا لدى الطرفين.
+That is not a whole code. Copy all of it and try again.	هذا الرمز غير كامل. انسخه كله وحاول مرة أخرى.
+Really? The whole conversation is deleted	هل أنت متأكد؟ ستُحذف المحادثة كلها
+Remove	إزالة
+Empty the room	إفراغ الغرفة
+Removes everybody and the whole conversation on this computer	يزيل الجميع والمحادثة كلها من هذا الحاسوب
+Encrypted. The key is in your system's keyring	مشفّر. المفتاح محفوظ في حافظة مفاتيح النظام
+Encrypted, but the key lies in a file, as there is no keyring here	مشفّر، لكن المفتاح في ملف لعدم وجود حافظة مفاتيح هنا
+Peer-to-peer chat, voice and streaming	دردشة وصوت وبث من جهاز إلى جهاز
+No server, no account, no ads, no previews. Only you and your friends can read what you write.	لا خادم، لا حساب، لا إعلانات، لا معاينات. أنت وأصدقاؤك فقط يمكنكم قراءة ما تكتبونه.
+Your name	اسمك
+What the others see	ما يراه الآخرون
+Your address	عنوانك
+This is what everybody in the room can see. Turn on a VPN first if you want to hide it	هذا ما يراه كل من في الغرفة. شغّل VPN أولًا إذا أردت إخفاءه
+Your history	سجلّك
+What should the others call you?	بماذا يناديك الآخرون؟
+One of you makes a code and sends it to the other. You only need it once.	ينشئ أحدكما رمزًا ويرسله إلى الآخر. تحتاجان إليه مرة واحدة فقط.
+Make a code	إنشاء رمز
+I have a code	لدي رمز
+Send the code to your friend, and only to your friend. The code works until you have found each other, also if you close Alcove in between.	أرسل الرمز إلى صديقك وحده. يبقى الرمز صالحًا حتى يجد أحدكما الآخر، حتى لو أغلقت Alcove في الأثناء.
+Waiting for your friend	في انتظار صديقك
+Looking for the one who made the code. Your friend has to have Alcove open too.	جارٍ البحث عمن أنشأ الرمز. يجب أن يكون Alcove مفتوحًا لدى صديقك أيضًا.
+Paste the code you got	الصق الرمز الذي وصلك
+Connect	اتصال
+Compare this number	قارنا هذا الرقم
+If it is different, somebody sits in between. Remove them and start again.	إذا كان مختلفًا فهناك من يتنصت بينكما. أزل الشخص وابدأ من جديد.
+It is the same	إنه متطابق
+Later	لاحقًا
+The room is full. There is room for eight.	الغرفة ممتلئة. تتسع لثمانية.
+That could not be read. A folder has to be packed into one file first.	تعذرت القراءة. يجب ضغط المجلد في ملف واحد أولًا.
+It could not be saved there.	تعذر الحفظ هناك.
+That program cannot be heard	لا يمكن سماع هذا البرنامج
+This computer cannot pack the stream	لا يستطيع هذا الحاسوب ترميز البث
+Open Alcove	فتح Alcove
+the file is not the one that was signed	الملف ليس هو الملف الموقّع
+Install	تثبيت
+Uninstall	إلغاء التثبيت
+Installing: {} %	جارٍ التثبيت: {} %
+Removing	جارٍ الإزالة
+Shortcut on the desktop	اختصار على سطح المكتب
+Version {}	الإصدار {}
+Alcove is installed	تم تثبيت Alcove
+You find it in the Start menu	تجده في قائمة ابدأ
+It did not work	لم ينجح الأمر
+There is something else in the folder already	يوجد شيء آخر في المجلد بالفعل
+Uninstall Alcove?	إلغاء تثبيت Alcove؟
+Alcove is gone	تمت إزالة Alcove
+Delete friends and history too	احذف الأصدقاء والسجل أيضًا
+Your friends and what you have written stay on this computer, in case you install it again.	يبقى أصدقاؤك وما كتبتموه على هذا الحاسوب، في حال ثبّته مجددًا.
+Your friends and everything you have written are deleted from this computer. This cannot be undone.	سيُحذف أصدقاؤك وكل ما كتبتموه من هذا الحاسوب. لا يمكن التراجع عن ذلك.
+That file cannot be played	لا يمكن تشغيل هذا الملف
+That file is too big. 100 MB is the most.	هذا الملف كبير جدًا. الحد الأقصى 100 ميغابايت.
+Save	حفظ
+the key to your history is not in the keyring	مفتاح سجلّك غير موجود في حافظة المفاتيح
+the history cannot be opened with this key	لا يمكن فتح السجل بهذا المفتاح
+Language	اللغة
+Alcove opens again in the new language	سيُفتح Alcove من جديد باللغة الجديدة
+You are in a call. Change it when you have left it	أنت في مكالمة. غيّرها بعد مغادرتها

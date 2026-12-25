@@ -1,5 +1,5 @@
-//! The words, English and Swedish.
-use std::sync::OnceLock;
+//! The words. English is in the code, Swedish here, the others in lang/: one line each, English, a tab, and the translation.
+use std::{collections::HashMap, ffi::OsString, path::Path, process::Command, sync::OnceLock};
 const SV: &[(&str, &str)] = &[
     ("General", "Allmänt"),
     ("New versions", "Nya versioner"),
@@ -262,10 +262,47 @@ const SV: &[(&str, &str)] = &[
     ("Save", "Spara"),
     ("the key to your history is not in the keyring", "nyckeln till din historik finns inte i nyckelringen"),
     ("the history cannot be opened with this key", "historiken går inte att öppna med den här nyckeln"),
+    ("Language", "Språk"),
+    ("Alcove opens again in the new language", "Alcove öppnas igen på det nya språket"),
+    ("You are in a call. Change it when you have left it", "Du är i ett samtal. Ändra när du har lämnat det"),
 ];
-fn swedish() -> bool {
-    static S: OnceLock<bool> = OnceLock::new();
-    *S.get_or_init(|| ["ALCOVE_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).is_some_and(|v| v.starts_with("sv")))
+/// The languages to choose from, by their own names. The first one is whatever the computer speaks.
+pub const LANGS: [(&str, &str); 7] = [("", ""), ("en", "English"), ("sv", "Svenska"), ("de", "Deutsch"), ("es", "Español"), ("fr", "Français"), ("ar", "العربية")];
+struct How { lang: &'static str, words: HashMap<&'static str, &'static str>, before: Option<OsString> }
+static HOW: OnceLock<How> = OnceLock::new();
+fn known(l: &str) -> Option<&'static str> { let l = l.split(['_', '-', '.', ':', '@']).next().unwrap_or(""); LANGS.iter().skip(1).map(|x| x.0).find(|x| *x == l) }
+fn system() -> &'static str { ["ALCOVE_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).and_then(|v| known(&v)).unwrap_or("en") }
+fn how(lang: &'static str, before: Option<OsString>) -> How {
+    let rows = |s: &'static str| s.lines().filter_map(|l| l.split_once('\t')).collect();
+    let words = match lang { "sv" => SV.iter().copied().collect(), "de" => rows(include_str!("../lang/de.tsv")), "es" => rows(include_str!("../lang/es.tsv")), "fr" => rows(include_str!("../lang/fr.tsv")), "ar" => rows(include_str!("../lang/ar.tsv")), _ => HashMap::new() };
+    How { lang, words, before }
 }
-pub fn t(s: &'static str) -> &'static str { if swedish() { SV.iter().find(|w| w.0 == s).map_or(s, |w| w.1) } else { s } }
+fn now() -> &'static How { HOW.get_or_init(|| how(system(), std::env::var_os("LANGUAGE"))) }
+pub fn chosen(home: &Path) -> &'static str { std::fs::read_to_string(home.join("language")).ok().and_then(|l| known(l.trim())).unwrap_or("") }
+/// First of all in the program, before there is any other thread: GTK's own words follow the same choice.
+pub fn speak(home: &Path) {
+    let before = std::env::var_os("LANGUAGE"); let l = match std::env::var("ALCOVE_LANG") { Ok(v) if !v.is_empty() => "", _ => chosen(home) };
+    if !l.is_empty() { unsafe { std::env::set_var("LANGUAGE", l) } } let _ = HOW.set(how(if l.is_empty() { system() } else { l }, before));
+}
+/// Whoever is started after us gets the computer's own language, not ours.
+pub fn as_before(c: &mut Command) -> &mut Command { match &now().before { Some(v) => c.env("LANGUAGE", v), None => c.env_remove("LANGUAGE") } }
+pub fn from_the_right() -> bool { now().lang == "ar" }
+pub fn t(s: &'static str) -> &'static str { now().words.get(s).copied().unwrap_or(s) }
 pub fn t1(s: &'static str, a: &str) -> String { t(s).replace("{}", a) }
+pub fn date(d: &gtk::glib::DateTime) -> String {
+    let m = match now().lang {
+        "sv" => "januari februari mars april maj juni juli augusti september oktober november december", "de" => "Januar Februar März April Mai Juni Juli August September Oktober November Dezember",
+        "es" => "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre", "fr" => "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+        "ar" => "يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر", _ => "January February March April May June July August September October November December",
+    }.split(' ').nth(d.month() as usize - 1).unwrap_or("");
+    let (d, y) = (d.day_of_month(), d.year()); match now().lang { "de" => format!("{d}. {m} {y}"), "es" => format!("{d} de {m} de {y}"), _ => format!("{d} {m} {y}") }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Every language has every word, once, with as many places to fill in.
+    #[test] fn nothing_is_missing() {
+        for l in ["de", "es", "fr", "ar"] { let h = how(l, None); assert_eq!(h.words.len(), SV.len(), "{l}"); for (en, sv) in SV { let w = h.words.get(en).unwrap_or_else(|| panic!("{l}: {en}")); assert!(!w.is_empty()); for x in [w, sv] { assert_eq!(x.matches("{}").count(), en.matches("{}").count(), "{l}: {en}") } } }
+    }
+    #[test] fn the_right_one_is_found() { for (a, b) in [("sv_SE.UTF-8", Some("sv")), ("de", Some("de")), ("ar_EG:en", Some("ar")), ("fr-CA", Some("fr")), ("C.UTF-8", None), ("svx", None), ("", None)] { assert_eq!(known(a), b) } }
+}

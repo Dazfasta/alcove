@@ -13,7 +13,7 @@ enum Doing { Nothing, Answering(Id), Editing(Id) }
 pub struct Chat {
     pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, others: RefCell<Vec<(Public, String, Color)>>, writers: RefCell<Vec<(Public, Instant)>>, delivered: Cell<u64>, pics: RefCell<HashMap<Hash, gdk::Texture>>, turn: (async_channel::Sender<()>, async_channel::Receiver<()>), waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, typing: Cell<u32>, writes: gtk::Label, day: RefCell<String>,
     list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: gtk::Button, writing: Motion, jump: Motion, stick: Cell<bool>,
-    much: Cell<usize>, bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
+    much: Cell<usize>, bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, wanted: Cell<Option<Option<Id>>>, held: Cell<bool>,
     talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<Option<Public>>>, me: Weak<Chat>,
 }
 pub const ROOMS: [&str; 3] = ["general", "games", "pictures"];
@@ -56,13 +56,13 @@ impl Chat {
         // one little toolbar, moved to the message under the pointer
         let tools = row(1, "tools"); tools.set_halign(gtk::Align::End); tools.set_valign(gtk::Align::Start); tools.set_margin_end(24);
         let turn = async_channel::bounded(1); let _ = turn.0.try_send(());      // big pictures are unpacked one at a time
-        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), others: RefCell::default(), writers: RefCell::default(), delivered: Cell::new(0), pics: RefCell::default(), turn, waiting: RefCell::default(), typed: Cell::new(None), typing: Cell::new(0), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
+        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), others: RefCell::default(), writers: RefCell::default(), delivered: Cell::new(0), pics: RefCell::default(), turn, waiting: RefCell::default(), typed: Cell::new(None), typing: Cell::new(0), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), wanted: Cell::new(None), held: Cell::new(false),
             talk: RefCell::default(), shown: RefCell::default(), at: Cell::new(0), last: Cell::new(None), me: me.clone() });
-        for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("flat"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
+        for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.set_focus_on_click(false); b.add_css_class("flat"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
         let more = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("React")).build(); more.add_css_class("flat"); c.tools.append(&more);
         let (w, v) = (c.me.clone(), c.me.clone()); emoji_list(&more, move |e| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }, move |open| if let Some(c) = v.upgrade() { c.held.set(open) });
         for (n, tip, f) in [("mail-reply-sender-symbolic", "Answer", Chat::answer as fn(&Rc<Chat>, Id)), ("edit-copy-symbolic", "Copy", Chat::copy), ("document-edit-symbolic", "Edit", Chat::edit), ("user-trash-symbolic", "Delete", Chat::delete)] {
-            let b = icon(n, t(tip)); b.set_widget_name(tip); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c, c.pointed.get()) }); c.tools.append(&b);
+            let b = icon(n, t(tip)); b.set_focus_on_click(false); b.set_widget_name(tip); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c, c.pointed.get()) }); c.tools.append(&b);
         }
         let on = |b: &gtk::Button, f: fn(&Rc<Self>)| { let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { f(&c) }); };
         on(&plus, Self::pick); on(&sb, Self::say); on(&bx, |c| c.stop(true)); on(&jb, |c| { c.stick.set(true); c.down(520) });
@@ -140,7 +140,7 @@ impl Chat {
     /// The newest first, from every channel. Only looks in what is on this computer.
     pub fn search(&self, what: &str) -> Vec<(Id, usize, String, String)> {
         let what = what.trim().to_lowercase(); if what.is_empty() { return vec![] } self.talk.borrow().iter().rev().filter(|m| m.text.to_lowercase().contains(&what) || m.file.as_ref().is_some_and(|f| f.name.to_lowercase().contains(&what))).take(60)
-            .map(|m| { let d = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok().and_then(|d| d.format("%e %b %Y %H:%M").ok()).map(|s| s.trim().to_string()).unwrap_or_default(); (m.id, m.room as usize, format!("{} · #{} · {d}", self.name(m.who).0, t(ROOMS[m.room.min(2) as usize])), says(m)) }).collect()
+            .map(|m| { let d = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok().map(|d| format!("{} {}", crate::words::date(&d), d.format("%H:%M").unwrap_or_default())).unwrap_or_default(); (m.id, m.room as usize, format!("{} · #{} · {d}", self.name(m.who).0, t(ROOMS[m.room.min(2) as usize])), says(m)) }).collect()
     }
     /// Goes to a message that search found, however old it is.
     pub fn to(self: &Rc<Self>, id: Id) {
@@ -160,7 +160,7 @@ impl Chat {
 
     fn add(self: &Rc<Self>, m: &Msg, alive: bool) {
         let date = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok(); let d = date.as_ref().and_then(|d| d.format("%F").ok()).map(|s| s.to_string()).unwrap_or_default(); let at = date.as_ref().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string()).unwrap_or_default();
-        if *self.day.borrow() != d { let now = glib::DateTime::now_local().ok(); let is = |k: i32| now.as_ref().and_then(|n| n.add_days(k).ok()).and_then(|n| n.format("%F").ok()).is_some_and(|n| n == d.as_str()); let s = if is(0) { t("Today").to_string() } else if is(-1) { t("Yesterday").to_string() } else { date.as_ref().and_then(|x| x.format("%e %B %Y").ok()).map(|s| s.trim().to_string()).unwrap_or_default() };
+        if *self.day.borrow() != d { let now = glib::DateTime::now_local().ok(); let is = |k: i32| now.as_ref().and_then(|n| n.add_days(k).ok()).and_then(|n| n.format("%F").ok()).is_some_and(|n| n == d.as_str()); let s = if is(0) { t("Today").to_string() } else if is(-1) { t("Yesterday").to_string() } else { date.as_ref().map(crate::words::date).unwrap_or_default() };
             let day = row(12, "day dim-label caption-heading"); for i in 0..3 { if i == 1 { day.append(&label(&s, "")) } else { let l = gtk::Separator::new(gtk::Orientation::Horizontal); l.set_hexpand(true); l.set_valign(gtk::Align::Center); day.append(&l) } } self.list.append(&day); self.day.replace(d); self.last.set(None) }
         let first = self.last.replace(Some(m.who)) != Some(m.who) || m.answers.is_some(); let (n, c) = self.name(m.who);
         let out = col(3, "msg"); if first { out.add_css_class("first") }
@@ -175,23 +175,30 @@ impl Chat {
         let b = label("", "body"); b.set_markup(&markup(&m.text)); b.set_wrap(true); b.set_wrap_mode(gtk::pango::WrapMode::WordChar); b.set_selectable(true); b.set_focusable(false); if only_emoji(&m.text) { b.add_css_class("huge") } b.set_visible(m.file.is_none()); v.append(&b); if let Some(f) = &m.file { v.append(&self.shows(f)) }
         let likes = row(5, "likes"); v.append(&likes); r.append(&v); out.append(&r);
         let card = gtk::Overlay::new(); card.set_child(Some(&out)); if m.mine && m.nr > self.delivered.get() { card.add_css_class("wait") } let all = Motion::new(&card); self.list.append(&all);
-        let e = gtk::EventControllerMotion::new(); let (w, id) = (self.me.clone(), m.id); e.connect_enter(move |_, _, _| if let Some(c) = w.upgrade() { c.point(Some(id)) }); let w = self.me.clone(); e.connect_leave(move |_| if let Some(c) = w.upgrade() && c.pointed.get() == id && !c.held.get() { c.point(None) }); card.add_controller(e);
+        let e = gtk::EventControllerMotion::new(); let (w, id) = (self.me.clone(), m.id); e.connect_enter(move |_, _, _| if let Some(c) = w.upgrade() { c.point_soon(Some(id)) }); let w = self.me.clone(); e.connect_leave(move |_| if let Some(c) = w.upgrade() && c.pointed.get() == id && !c.held.get() { c.point_soon(None) }); card.add_controller(e);
         if m.edited { b.set_tooltip_text(Some(t("Edited"))) }
         self.shown.borrow_mut().push(Shown { id: m.id, mine: m.mine, nr: m.nr, all: all.clone(), body: b, likes, card, when }); self.draw_likes(m, None);
         if alive {
             let near = self.stick.get() || m.mine; all.set_pose(Pose { open: 0.0, y: 18.0, alpha: 0.0, scale: 0.97, x: 0.0 }); all.spring(Pose::REST, 0.82, 330.0); if near { self.stick.set(true); self.down(420) }
         }
     }
+    /// Whatever is taken away must not have the keyboard: GTK would look for it at the next click, not find it, and end the whole app.
+    fn let_go(&self, w: &impl IsA<gtk::Widget>) { if let Some(f) = w.root().and_then(|r| r.focus()) && (f == *w.upcast_ref::<gtk::Widget>() || f.is_ancestor(w)) { self.text.grab_focus(); } }
+    /// GTK is still walking from the old place of the pointer to the new one when it tells us. Moving the toolbar in the middle of that ends the whole app, so it waits until GTK is done.
+    fn point_soon(&self, id: Option<Id>) {
+        if self.wanted.replace(Some(id)).is_some() { return } let w = self.me.clone();
+        glib::idle_add_local_full(glib::Priority::HIGH, move || { if let Some(c) = w.upgrade() && let Some(id) = c.wanted.take() && (id.is_some() || !c.held.get()) { c.point(id) } glib::ControlFlow::Break });
+    }
     pub fn point(&self, id: Option<Id>) {
         if self.held.get() && id.is_some() { return }
-        if let Some(p) = self.tools.parent().and_downcast::<gtk::Overlay>() { p.remove_overlay(&self.tools) }
+        self.let_go(&self.tools); if let Some(p) = self.tools.parent().and_downcast::<gtk::Overlay>() { p.remove_overlay(&self.tools) }
         for s in self.shown.borrow().iter() { if let Some(w) = &s.when { if Some(s.id) == id { w.add_css_class("seen") } else { w.remove_css_class("seen") } } }
         let Some(id) = id else { return self.pointed.set(0) }; self.pointed.set(id); let (mine, words) = self.find(id).map_or((false, false), |m| (m.mine, m.file.is_none()));
         let mut c = self.tools.first_child(); while let Some(x) = c { match x.widget_name().as_str() { "Edit" => x.set_visible(mine && words), "Delete" => x.set_visible(mine), "Copy" => x.set_visible(words), _ => {} } c = x.next_sibling() }
         if let Some(s) = self.shown.borrow().iter().find(|s| s.id == id) { s.card.add_overlay(&self.tools); s.card.set_measure_overlay(&self.tools, false) }
     }
     fn draw_likes(&self, m: &Msg, fresh: Option<&str>) {
-        let all = self.shown.borrow(); let Some(s) = all.iter().find(|s| s.id == m.id) else { return }; while let Some(x) = s.likes.first_child() { s.likes.remove(&x) } s.likes.set_visible(!m.likes.is_empty());
+        let all = self.shown.borrow(); let Some(s) = all.iter().find(|s| s.id == m.id) else { return }; self.let_go(&s.likes); while let Some(x) = s.likes.first_child() { s.likes.remove(&x) } s.likes.set_visible(!m.likes.is_empty());
         for (e, mine, theirs) in &m.likes {
             let b = gtk::Button::with_label(&format!("{e}  {}", *mine as usize + theirs.len())); b.add_css_class("like"); let mut who: Vec<String> = theirs.iter().map(|w| self.name(Some(*w)).0).collect(); if *mine { who.push(t("You").into()) } b.set_tooltip_text(Some(&who.join(", "))); if *mine { b.add_css_class("mine") } let (w, id, em) = (self.me.clone(), m.id, e.clone()); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(id, &em) });
             let x = Motion::new(&b); s.likes.append(&x); if fresh == Some(e.as_str()) { x.set_pose(Pose { scale: 0.3, alpha: 0.0, ..Pose::REST }); x.spring(Pose::REST, 0.45, 420.0) }
@@ -207,7 +214,7 @@ impl Chat {
     fn vanish(&self, id: Id) {
         if self.pointed.get() == id { self.point(None) }
         let i = self.shown.borrow().iter().position(|s| s.id == id); let Some(i) = i else { return }; let s = self.shown.borrow_mut().remove(i); let (l, a) = (self.list.clone(), s.all.clone()); let (first, me) = (s.when.is_none(), self.me.clone());      // the name and the day stood above this one: the next one needs them
-        s.all.ease(Pose { open: 0.0, x: 26.0, alpha: 0.0, scale: 0.96, y: 0.0 }, 240, move || { if a.parent().is_some() { l.remove(&a) } if first && let Some(c) = me.upgrade() { c.again() } }); self.last.set(None)
+        self.let_go(&s.all); s.all.ease(Pose { open: 0.0, x: 26.0, alpha: 0.0, scale: 0.96, y: 0.0 }, 240, move || { if a.parent().is_some() { l.remove(&a) } if first && let Some(c) = me.upgrade() { c.again() } }); self.last.set(None)
     }
     /// Glides to an older message and lets it glow for a moment.
     fn show(&self, id: Id) {

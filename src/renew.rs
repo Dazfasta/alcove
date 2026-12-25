@@ -1,5 +1,5 @@
 //! A new version: said in a line on top, fetched and put in place with one press.
-use crate::{window::{Alcove, myself, t_any}, words::{t, t1}};
+use crate::{window::{Alcove, myself, t_any}, words::{as_before, chosen, t, t1, LANGS}};
 use adw::prelude::*;
 use alcove_core::update;
 use gtk::{gio, glib};
@@ -32,13 +32,23 @@ impl Alcove {
             }
         });
     }
+    /// Goes away, and opens as soon as it has gone.
+    fn open_again(self: &Rc<Self>, me: &std::path::Path) { let mut c = Command::new("sh"); as_before(&mut c); if c.args(["-c", "while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done; exec \"$1\""]).arg(std::process::id().to_string()).arg(me).stdin(Stdio::null()).spawn().is_ok() { self.quit() } }
+    /// The list of languages in the settings.
+    pub fn languages(self: &Rc<Self>) {
+        let row = &self.set.lang; let at = |h: &std::path::Path| LANGS.iter().position(|l| l.0 == chosen(h)).unwrap_or(0) as u32; row.set_selected(at(&self.home));
+        let x = Rc::downgrade(self); row.connect_selected_notify(move |r| { let Some(w) = x.upgrade() else { return }; let was = at(&w.home); if r.selected() == was { return }
+            if w.call.me.borrow().inside { r.set_selected(was); w.set.all.close(); return w.wrong(t("You are in a call. Change it when you have left it")) }
+            let l = LANGS[(r.selected() as usize).min(LANGS.len() - 1)].0; let f = w.home.join("language"); if (if l.is_empty() { std::fs::remove_file(&f) } else { std::fs::write(&f, l) }).is_err() { r.set_selected(was); return w.wrong(t("It could not be saved there.")) }
+            if let Ok(me) = std::env::current_exe() { w.open_again(&me) } });
+    }
     fn renew_app(self: &Rc<Self>) {
         if self.renewing.get() { return } if self.call.me.borrow().inside { return self.wrong(t("You are in a call. Update when you have left it")) } self.renewing.set(true); self.set.look.set_sensitive(false); self.fresh.set_button_label(None); let x = Rc::downgrade(self);
         let say = |w: &Rc<Self>, s: &str| { w.fresh.set_title(s); w.set.said.set_subtitle(s) }; say(self, &t1("Fetching: {} %", "0")); self.fresh.set_revealed(true); glib::timeout_add_local(Duration::from_millis(150), move || { let Some(w) = x.upgrade().filter(|w| w.renewing.get()) else { return glib::ControlFlow::Break }; let p = update::percent(); say(&w, &if p < 100 { t1("Fetching: {} %", &p.to_string()) } else { t("Putting it in place").into() }); glib::ControlFlow::Continue });
         let (w, d) = (self.clone(), self.update_dir()); glib::spawn_future_local(async move {
             let r = gio::spawn_blocking(move || update::fetch(&d).and_then(|f| put(&f, &d))).await.unwrap_or(Err("?".into())); w.renewing.set(false); w.set.look.set_sensitive(true); match r {
                 // the new one waits until this one has gone, and opens
-                Ok(me) => { let _ = Command::new("sh").args(["-c", "while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done; exec \"$1\""]).arg(std::process::id().to_string()).arg(me).stdin(Stdio::null()).spawn(); w.quit() }
+                Ok(me) => w.open_again(&me),
                 Err(e) => { w.fresh.set_title(&format!("{}: {}", t("The update did not work"), t_any(&e))); w.fresh.set_button_label(Some(t("Try again"))); w.set.said.set_subtitle(t("The update did not work")) }
             }
         });
