@@ -48,3 +48,6 @@ y = new(3.2); T = (("D5", 0, .8), ("A4", .16, .6), ("E5", .32, .85), ("Fs5", .48
 for i, (n, a, v) in enumerate(T): put(y, wood(N[n], soft=.35), .02 + a, v, .4 if i % 2 else -.4)
 for n, a in (("D4", 0), ("A3", .80), ("B4", 1.44)): put(y, wood(N[n] / (2 if n == "B4" else 1), 1.4, 1), .02 + a, .7)
 put(y, air([N["D4"], N["A4"], N["Fs4"]], 2.6, .2, .8), .02, .3); save("ring", y, -6, 9500, .24, .4)
+# what I send leaves softly, and another channel is a page that turns
+y = new(.75); put(y, wood(N["D5"], .6, .7, glide=-1.2), L, .8, -.12); put(y, wood(N["A5"], .5, .8), L + .045, .3, .2); save("send", y, -16, 7000, .16, .2)
+y = new(.7); put(y, wood(N["A4"], .5, .9), L, .7, -.3); put(y, wood(N["E5"], .5, .85), L + .06, .75, .3); save("channel", y, -17, 6500, .16, .2)
