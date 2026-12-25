@@ -59,6 +59,8 @@ impl Wire {
     }
 }
 
+/// The addresses this computer would use to get out, one for each kind. Only asks the system; nothing is sent.
+pub(crate) fn routes() -> Vec<std::net::IpAddr> { ["8.8.8.8:9", "[2001:4860:4860::8888]:9"].iter().filter_map(|far| { let s = UdpSocket::bind(if far.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).ok()?; s.connect(far).ok()?; let ip = s.local_addr().ok()?.ip(); (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip) }).collect() }
 #[cfg(windows)] fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::windows::io::AsSocket; s.as_socket().try_clone_to_owned().ok().map(UdpSocket::from) }
 #[cfg(unix)] fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::fd::AsFd; s.as_fd().try_clone_to_owned().ok().map(UdpSocket::from) }
 /// `2:ip6:` and six bytes: "this is how I see you".

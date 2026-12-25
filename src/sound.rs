@@ -62,12 +62,15 @@ impl Sound {
 
     pub fn join(&self) -> Result<(), String> {
         if self.call.borrow().is_some() { return Ok(()) } let mic = if fake() { "audiotestsrc name=pretend is-live=true wave=ticks tick-interval=300000000 volume=0.6".to_string() } else { format!("pulsesrc {}client-name=Alcove buffer-time=40000 latency-time=10000", chosen(&self.mic.borrow(), "Audio/Source")) }; let out = chosen(&self.out.borrow(), "Audio/Sink"); self.trial.take(); let caps = "application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload="; let n = self.clean.get(); gst::init().map_err(|e| e.to_string())?;
+        // for measuring how it sounds: a recording is the microphone, and what comes out goes into a file
+        #[cfg(feature = "film")] let mic = std::env::var("ALCOVE_MIC").map_or(mic, |f| format!("filesrc location={f} ! wavparse ! audioconvert ! audioresample ! identity sync=true"));
+        let ears = speaker("Alcove", &out); #[cfg(feature = "film")] let ears = std::env::var("ALCOVE_EAR").map_or(ears, |f| format!("audioconvert ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! filesink location={f} sync=true"));
         // some Linuxes leave the cleaning out; then the voice goes as it is
         let (wash, probe) = if gst::ElementFactory::find("webrtcdsp").is_some() { (format!("webrtcdsp name=dsp probe=probe echo-cancel={n} noise-suppression={n} noise-suppression-level=high gain-control=true high-pass-filter=true ! "), "webrtcechoprobe name=probe ! ") } else { (String::new(), "") };
-        let s = format!("{mic} ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! level name=inlevel interval=500000000 ! valve name=gate ! {wash}level name=mylevel interval=80000000 ! audioconvert ! opusenc bitrate=96000 audio-type=voice inband-fec=true packet-loss-percentage=8 frame-size=20 ! rtpopuspay pt=96 ! appsink name=out sync=false max-buffers=25 drop=true \
+        let s = format!("{mic} ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! level name=inlevel interval=500000000 ! valve name=gate ! {wash}level name=mylevel interval=80000000 ! audioconvert ! opusenc bitrate=64000 audio-type=voice inband-fec=true packet-loss-percentage=8 frame-size=20 ! rtpopuspay pt=96 ! appsink name=out sync=false max-buffers=25 drop=true \
             audiomixer name=mix force-live=true ignore-inactive-pads=true latency=20000000 ! audioconvert ! audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved ! {probe}{} \
             audiotestsrc is-live=true wave=silence ! audio/x-raw,rate=48000,channels=2 ! mix. \
-            appsrc name=quiet is-live=true format=time do-timestamp=true caps=\"{caps}97\" ! rtpjitterbuffer latency=160 ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! mix.", speaker("Alcove", &out));
+            appsrc name=quiet is-live=true format=time do-timestamp=true caps=\"{caps}97\" ! rtpjitterbuffer latency=160 ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! mix.", ears);
         let l = self.line(&s, false)?; self.outlet(&l, VOICE); 
         // the silent one is there from the start, so that the mix leaves time enough for those who come later
         let (ways, loud, pipe) = (self.ways.clone(), self.loud.clone(), l.pipe.downgrade()); ways.lock().unwrap().clear();

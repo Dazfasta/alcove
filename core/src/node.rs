@@ -68,12 +68,25 @@ impl Drop for Node { fn drop(&mut self) { let _ = self.tell.send(Do::Quit); if l
 type Ear = Box<dyn Fn(&Public, &[u8]) + Send + Sync>;
 /// The short way for sound: no queue, no waiting. What is lost is lost, as it has to be when people talk.
 #[derive(Clone, Default)]
-pub struct Air { conns: Arc<Mutex<HashMap<Public, (Connection, bool)>>>, ear: Arc<Mutex<Option<Ear>>>, pub film: Film }
+pub struct Air { conns: Arc<Mutex<HashMap<Public, (Connection, bool)>>>, ear: Arc<Mutex<Option<Ear>>>, pub film: Film, /// The piece of voice sent just before, to send once more.
+    before: Arc<Mutex<Option<(std::time::Instant, Vec<u8>)>>> }
 impl Air {
     /// To everybody who sits in the lounge. The sound of a stream (it begins with a 3) only to those who watch it.
-    pub fn send(&self, b: Vec<u8>) { let only = b.first() == Some(&3); let b: bytes::Bytes = b.into(); for (w, (c, inside)) in self.conns.lock().unwrap().iter() { if *inside && (!only || self.film.watched_by(w)) { let _ = c.send_datagram(b.clone()); } } }
+    pub fn send(&self, b: Vec<u8>) {
+        let only = b.first() == Some(&3);
+        // voice goes twice: every packet carries the one before it, so that one that gets lost is not missed
+        let twice = (b.first() == Some(&VOICE)).then(|| self.before.lock().unwrap().replace((std::time::Instant::now(), b.clone()))).flatten().filter(|p| p.0.elapsed() < Duration::from_millis(100)).map(|p| bytes::Bytes::from(double(&p.1, &b)));
+        let b: bytes::Bytes = b.into(); for (w, (c, inside)) in self.conns.lock().unwrap().iter() { if *inside && (!only || self.film.watched_by(w)) { let t = twice.as_ref().filter(|t| speaks(c) >= 6 && c.max_datagram_size().is_some_and(|m| t.len() <= m)); let _ = c.send_datagram(t.unwrap_or(&b).clone()); } }
+    }
     pub fn listen(&self, f: Option<Ear>) { *self.ear.lock().unwrap() = f }
 }
+/// The first byte of a voice packet, and of two of them in one.
+const VOICE: u8 = 1; const TWICE: u8 = 9;
+fn double(before: &[u8], now: &[u8]) -> Vec<u8> { let mut t = Vec::with_capacity(before.len() + now.len() + 1); t.push(TWICE); t.extend_from_slice(&((before.len() - 1) as u16).to_le_bytes()); t.extend_from_slice(&before[1..]); t.extend_from_slice(&now[1..]); t }
+fn halves(b: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> { let n = u16::from_le_bytes([*b.get(1)?, *b.get(2)?]) as usize; let (a, c) = b.get(3..)?.split_at_checked(n)?; let one = |x: &[u8]| { let mut v = vec![VOICE]; v.extend_from_slice(x); v }; Some((one(a), one(c))) }
+/// For measuring: this many packets of sound in a hundred never arrive.
+pub static LOSE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn lost() -> bool { static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1); let p = LOSE.load(Relaxed) as u64; p > 0 && (N.fetch_add(1, Relaxed).wrapping_mul(0x9E3779B97F4A7C15) >> 33) % 100 < p }
 pub struct Options { pub dir: PathBuf, pub keyring: bool, pub setup: fn() -> Setup }
 impl Node {
     pub fn start(o: Options) -> Self {
@@ -92,6 +105,8 @@ struct Room { store: Store, key: Me, setup: fn() -> Setup, me: Mutex<Self_>, tal
     start: usize }
 impl Room {
     /// A line to somebody. If there already is one to them, that one ends.
+    /// This computer moved to another network. The old lines lead nowhere: everybody is looked for again at once.
+    fn moved(self: &Arc<Self>) { let all: Vec<Public> = self.me.lock().unwrap().here().map(|p| p.b.who).collect(); for w in all { self.begin(Some(w), None) } }
     fn begin(self: &Arc<Self>, who: Option<Public>, code: Option<(Code, Side)>) {
         self.cut(who, None); let line = Arc::new(Line { who: who.into(), code: code.into(), end: Default::default(), task: Default::default() }); self.lines.lock().unwrap().push(line.clone()); let mut t = line.task.lock().unwrap(); *t = Some(tokio::spawn(keep_going(self.clone(), line.clone())));
     }
@@ -141,6 +156,8 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
     let start = talk.mine.len(); let room = Arc::new(Room { start, store, key, setup: o.setup, me: me.into(), talk: talk.into(), out, fresh: watch::channel(0).0, intro: watch::channel(0).0, live: broadcast::channel(64).0, lines: Default::default(), notes: Default::default(), wanted: Default::default(), air, call: Default::default(), show: Default::default(), playing: Default::default(), watch: Default::default(), reached: Default::default(), coming: Default::default(), behind: Default::default() }); room.air.film.here();
     let all: Vec<Public> = { let m = room.me.lock().unwrap(); room.say(News::Ready { name: m.name.clone(), color: m.color, friends: m.pals.iter().map(|p| room.shown(p)).collect(), msgs: room.talk.lock().unwrap().msgs.clone(), keyring: room.store.in_keyring, code: waiting.as_ref().map(|c| (c.0.to_string(), c.1)) }); m.here().map(|p| p.b.who).collect() };
     for w in all { room.begin(Some(w), None) } room.wait();
+    // Wi-Fi to the phone's network, a VPN on or off: our address at home changes. Nothing is sent to find that out
+    let watcher = { let room = room.clone(); tokio::spawn(async move { if (room.setup)().near.is_some() { return } let mut last = crate::wire::routes(); loop { sleep(Duration::from_secs(2)).await; let now = crate::wire::routes(); if !now.is_empty() && now != last { let had = !last.is_empty(); last = now; if had { *room.notes.lock().await = None; room.moved() } } } }) };
     while let Some(d) = todo.recv().await {
         match d {
             Do::Name(n) => { let n = tidy_name(&n); room.me.lock().unwrap().name = n.clone(); room.save(); room.tell(None, Frame::Name(n)) }
@@ -173,7 +190,7 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
             Do::Want(h) => if room.store.has(&h) { let r = room.clone(); tokio::task::spawn_blocking(move || match r.store.file(&h) { Ok(b) => r.say(News::File(h, Arc::new(b))), Err(e) => r.say(News::Broken(e.to_string())) }); } else if !room.coming.lock().unwrap().contains(&h) && room.wanted.lock().unwrap().insert(h) { let all: Vec<_> = room.talk.lock().unwrap().msgs.iter().filter(|m| m.file.as_ref().is_some_and(|f| f.hash == h)).filter_map(|m| m.who).collect(); for w in all { room.tell(Some(w), Frame::Want(h)) } },
         }
     }
-    if room.behind.load(Relaxed) { let _ = room.store.rewrite(&room.talk.lock().unwrap()); }
+    watcher.abort(); if room.behind.load(Relaxed) { let _ = room.store.rewrite(&room.talk.lock().unwrap()); }
     let mut ends = tokio::task::JoinSet::new(); for l in std::mem::take(&mut *room.lines.lock().unwrap()) { if let Some(e) = l.end.lock().unwrap().take() { e.close(0u32.into(), b"bye"); let l = l.clone(); ends.spawn(async move { let _ = timeout(Duration::from_millis(900), e.wait_idle()).await; if let Some(t) = l.task.lock().unwrap().take() { t.abort() } }); } } while ends.join_next().await.is_some() {}
     Ok(())
 }
@@ -186,11 +203,13 @@ async fn keep_going(room: Arc<Room>, line: Arc<Line>) {
             let (l, r) = (link.clone(), room.clone()); let _eye = Drop_(tokio::spawn(async move { loop { sleep(Duration::from_secs(6)).await; r.say(News::Seen(l.seen_as().await.map(|a| a.ip().to_string()))); sleep(Duration::from_secs(60)).await } }));
             loop {
                 let f = match line.who() { Some(w) => room.me.lock().unwrap().pal(&w).map(|p| p.friend()).ok_or("not a friend any more")?, None => { let (c, side) = line.code.lock().unwrap().clone().ok_or("nobody to look for")?; Friend { secrets: vec![(c.secret(), side)], who: None } } };
-                let (r, at) = (room.clone(), line.who()); let (c, who) = link.meet(&f, move |s| r.say(News::Dot(at, s))).await?; let e = session(&room, &line, c.clone(), who).await; c.close(0u32.into(), b""); if line.who().is_some() { room.alone(&who) } if e.is_err() { sleep(Duration::from_millis(400)).await }
+                let (r, at) = (room.clone(), line.who()); let (c, who) = link.meet(&f, move |s| r.say(News::Dot(at, s))).await?; let e = session(&room, &line, c.clone(), who).await; c.close(0u32.into(), b""); if line.who().is_some() { room.alone(&who) }
+                // gone without a word: perhaps it is me who has a new address outside. Then what I knew about the others out there is old
+                if e.is_err() { sleep(Duration::from_millis(400)).await; if !near { *room.notes.lock().await = None; break } }
             }
             #[allow(unreachable_code)] Ok::<(), crate::Error>(()) };
-        // should anything in there fail badly, only this part starts again
-        if let Err(e) = one.await { let e = e.to_string(); if e != OFFLINE { eprintln!("alcove: {e}") } else { room.say(News::Dot(line.who(), Step::Looking { seen_from_outside: false, steady: false })) } if line.who().is_some_and(|w| room.me.lock().unwrap().pal(&w).is_none()) { return } } sleep(Duration::from_secs(5)).await
+        // should anything in there fail badly, only this part starts again. After a lost friend it starts again at once
+        if let Err(e) = one.await { let e = e.to_string(); if e != OFFLINE { eprintln!("alcove: {e}") } else { room.say(News::Dot(line.who(), Step::Looking { seen_from_outside: false, steady: false })) } if line.who().is_some_and(|w| room.me.lock().unwrap().pal(&w).is_none()) { return } sleep(Duration::from_secs(5)).await }
     }
 }
 struct Drop_(tokio::task::JoinHandle<()>);
@@ -207,7 +226,7 @@ async fn session(room: &Arc<Room>, line: &Arc<Line>, c: Connection, who: Public)
     let (into, mut frames) = mpsc::channel::<Frame>(64); let _ear = Drop_(tokio::spawn(async move { while let Ok(f) = get(&mut r).await { if into.send(f).await.is_err() { return } } }));
     let (r2, c2) = (room.clone(), c.clone()); let _files = Drop_(tokio::spawn(async move { while let Ok(x) = c2.accept_uni().await { let r = r2.clone(); tokio::spawn(async move { let mut x = x; let mut h = [0; 32]; if x.read_exact(&mut h).await.is_err() { return } if Shot::is(&h) { r.air.film.take(who, h, x).await } else { let _ = take_file(&r, h, x).await; } }); } }));
     let level = speaks(&c); let sound = level >= 2;
-    let (r3, c3) = (room.clone(), c.clone()); let _air = Drop_(tokio::spawn(async move { while let Ok(b) = c3.read_datagram().await { if let Some(f) = &*r3.air.ear.lock().unwrap() { f(&who, &b) } } }));
+    let (r3, c3) = (room.clone(), c.clone()); let _air = Drop_(tokio::spawn(async move { while let Ok(b) = c3.read_datagram().await { if lost() { continue } if let Some(f) = &*r3.air.ear.lock().unwrap() { if b.first() != Some(&TWICE) { f(&who, &b) } else if let Some((before, now)) = halves(&b) { f(&who, &before); f(&who, &now) } } } }));
     let mut peeked: Option<std::time::Instant> = None; let mut tick = tokio::time::interval(Duration::from_secs(3)); let hello_by = tokio::time::Instant::now() + Duration::from_secs(12); let mut sent: Option<usize> = None;       // how far into my list the friend has come, once they told me
     let turns = Arc::new(tokio::sync::Semaphore::new(3)); let mut from = 0i64; let mut told: HashSet<Public> = HashSet::new(); let mut news = false;
     let here = |room: &Room| if let Some(p) = room.person(&who) { room.say(News::Friend(p)) };
@@ -297,6 +316,7 @@ async fn take_it(room: &Arc<Room>, h: Hash, mut r: RecvStream) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test] fn two_voice_packets_in_one() { let (a, b) = (vec![1u8, 2, 3], vec![1u8, 4]); assert_eq!(super::halves(&super::double(&a, &b)), Some((a, b))); assert!(super::halves(&[9]).is_none() && super::halves(&[9, 9, 9, 1]).is_none()) }
     use super::*; use crate::store::tests::dir; use std::sync::OnceLock;
     static NET: OnceLock<Vec<String>> = OnceLock::new(); fn setup() -> Setup { Setup { port: 0, bootstrap: NET.get().cloned(), ask_router: false, near: None } }
     fn net() { NET.get_or_init(|| { let n = mainline::Testnet::builder(20).build().unwrap(); let b = n.bootstrap.clone(); std::mem::forget(n); b }); }

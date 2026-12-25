@@ -22,6 +22,7 @@ use adw::prelude::*;
 /// `alcove --code NAME` opens with a code ready to send.
 /// ALCOVE_HOME: a folder of its own, so that two can run beside each other for tests. ALCOVE_BOOT: a pretend network.
 fn main() -> gtk::glib::ExitCode {
+    #[cfg(feature = "film")] if let Some(p) = std::env::var("ALCOVE_LOSS").ok().and_then(|p| p.parse().ok()) { alcove_core::node::LOSE.store(p, std::sync::atomic::Ordering::Relaxed) }
     // a stream is unpacked with OpenGL; drawn with the same, the pictures never leave the graphics card
     if std::env::var_os("GSK_RENDERER").is_none() { unsafe { std::env::set_var("GSK_RENDERER", if gtk::minor_version() >= 18 { "gl" } else { "ngl" }) } }
     let own = std::env::var_os("ALCOVE_HOME").map(std::path::PathBuf::from); let flags = if own.is_some() { gtk::gio::ApplicationFlags::NON_UNIQUE } else { gtk::gio::ApplicationFlags::empty() };

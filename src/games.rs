@@ -38,9 +38,11 @@ pub fn running(known: &mut HashMap<u32, Option<Game>>) -> Option<Game> {
     let st = steam(); let mut now = HashMap::new(); let mut found: Option<Game> = None;
     for e in fs::read_dir("/proc").ok()?.flatten() {
         let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
-        let g = known.remove(&pid).unwrap_or_else(|| { let c = fs::read(e.path().join("cmdline")).unwrap_or_default(); let a: Vec<&str> = c.split(|b| *b == 0).filter_map(|x| std::str::from_utf8(x).ok()).filter(|x| !x.is_empty()).collect(); read(&st, pid, &a) });
+        let mut later = false; let g = known.remove(&pid).unwrap_or_else(|| { let c = fs::read(e.path().join("cmdline")).unwrap_or_default(); let a: Vec<&str> = c.split(|b| *b == 0).filter_map(|x| std::str::from_utf8(x).ok()).filter(|x| !x.is_empty()).collect();
+            // Lutris names its process a moment after it starts: look again next time
+            later = a.iter().any(|x| x.ends_with("lutris-wrapper")); read(&st, pid, &a) });
         if let Some(g) = &g && found.as_ref().is_none_or(|f| g.pid > f.pid) { found = Some(g.clone()) }
-        now.insert(pid, g);
+        if !later { now.insert(pid, g); }
     }
     *known = now; found
 }

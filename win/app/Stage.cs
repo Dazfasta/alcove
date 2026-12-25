@@ -96,7 +96,7 @@ class Stage
     /// <summary>The newest picture of my stream, for a friend who rests the mouse on LIVE.</summary>
     public async void Send(string who)
     {
-        if (!Mine || last == null) return; var b = await Games.Pack(Windows.Graphics.Imaging.BitmapEncoder.JpegEncoderId, last, lastW, lastH); if (b.Length > 0) Engine.Do(b, "peeked", ("who", who));
+        if (!Mine || last == null) return; try { var b = await Games.Pack(Windows.Graphics.Imaging.BitmapEncoder.JpegEncoderId, last, lastW, lastH); if (b.Length > 0) Engine.Do(b, "peeked", ("who", who)); } catch { } /* then there is simply no picture */
     }
     byte[] last; int lastW, lastH;
     /// <summary>I see what the others see, small, from the first moment.</summary>

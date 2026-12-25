@@ -13,6 +13,8 @@
 - Rest the mouse on a friend's LIVE to see a small picture of the stream, and watch from there. Two presses on the friend also opens it
 - The game somebody plays is shown under their name in the lounge
 - On GNOME the game button asks nothing: a tiny extension that comes with Alcove says which window is the game (log out and in once after installing)
+- **Voice holds up on a bad network**: every piece of voice is sent twice, so a lost packet is not heard
+- **Back faster after a network change**: from Wi-Fi to the phone's network, or a VPN turned on or off
 - **New sounds** all through the app: warm, round and short, in stereo, all with the same voice. You hear when you go into the lounge and when you hang up, when a friend does, when a stream begins and ends, when somebody starts or stops watching yours, when somebody writes and when you do, when you change channel, and when somebody rings
 - **See your own stream**: a small picture of what the others see, beside the buttons of the call, from the moment you go live
 - **A line at the top when nobody can hear you**: your microphone is off, or nothing at all comes from it. One press turns it on, or lets you choose another

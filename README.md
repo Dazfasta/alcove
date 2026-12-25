@@ -23,7 +23,8 @@
 
 - **Write**: answers, reactions, changes, search. What was written while you were away arrives when you are back.
 - **Talk** in the lounge, with noise and echo taken away. Ring those who are not there yet, with a ringtone of your own if you like.
-- **Stream** a screen or a window with its sound. Nothing is sent until somebody watches, and several can stream at once.
+- **Stream** a screen or a window with its sound. Nothing is sent until somebody watches, and several can stream at once. Rest the mouse on a friend's **LIVE** for a small picture of it first.
+- **One press to stream your game.** A game that runs shows up with a button: the game's window, the game's sound, the quality from last time.
 - **Soundboard**, and **listen together** to a song or to a program that plays one.
 - **Windows and Linux together**, in any mix. Each looks like the system it is on.
 - **Stays by the clock** when you close the window, so that messages arrive. **Quit** there ends it completely.
@@ -42,6 +43,8 @@ Everybody has a connection of their own to everybody else, with its own keys. Th
 It is early. It is tested with three at a time, Windows and Linux together, on test machines, and hardly between real people yet, and **no outside expert has reviewed it**. Windows 10 should work but has not been tried yet. The code is written with AI (Claude); the ideas and the choices are a person's.
 
 - It does not hide your IP address. **Everybody in the room can see it**; use a VPN if you don't want that.
+- Your friends in the lounge see **which game you are playing**, while you are in the lounge with them.
+- On GNOME, the game button uses a tiny extension that comes with Alcove. It only says which window belongs to the game. Log out and in once after installing. On other desktops the system asks which window, the first time for each game.
 - It does not protect a computer that already has malware.
 - Two people have to be online at the same time for a message to pass between them. There is no server that keeps anything for you.
 - New versions are offered inside the app, and put in place when you press **Update**. Only a file signed with Alcove's own key is accepted. What is new is in the [changelog](CHANGELOG.md).
@@ -63,6 +66,7 @@ It is early. It is tested with three at a time, Windows and Linux together, on t
 | `core/src/talk.rs` | messages, answers, edits, reactions |
 | `core/src/store.rs` | what is kept on your computer, encrypted |
 | `core/src/node.rs` | all of that together: one line to each friend, and how a new one is introduced |
+| `src/games.rs`, `packaging/gnome` | is a game running, and which window is it |
 | `src/sound.rs` | microphone, soundboard, listening together. The microphone is only opened while you are in the lounge |
 | `src/tray.rs` | the symbol in the top bar on Linux |
 | `core/src/update.rs` | asks for a new version, and accepts it only if it is signed |

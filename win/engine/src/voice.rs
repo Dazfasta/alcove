@@ -5,7 +5,7 @@ use serde_json::json; use std::{collections::{BTreeMap, HashMap}, sync::Mutex};
 
 pub const KINDS: usize = 3;      // 0 voice, 1 music, 2 the sound of a stream. On the wire they are 1, 2 and 3
 pub const FRAME: usize = 960;    // 20 ms at 48000
-const BITS: [i32; KINDS] = [96_000, 160_000, 192_000]; const WAIT: [usize; KINDS] = [3, 8, 4]; const WHO: [&str; KINDS] = ["theirs", "music", "show"];
+const BITS: [i32; KINDS] = [64_000, 160_000, 192_000]; const WAIT: [usize; KINDS] = [3, 8, 4]; const WHO: [&str; KINDS] = ["theirs", "music", "show"];
 fn loud(p: &[f32]) -> f64 { let r = (p.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / p.len().max(1) as f64).sqrt(); ((20.0 * r.max(1e-10).log10() + 52.0) / 36.0).clamp(0.0, 1.0) }
 
 struct Out { enc: Encoder, seq: u16, ts: u32, kind: usize, gathered: Vec<f32>, n: u32 }

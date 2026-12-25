@@ -46,7 +46,7 @@ fn configs_with(me: &Me, friends: Arc<RwLock<Vec<Public>>>, kx_groups: Vec<&'sta
     s.alpn_protocols = TALK.map(|t| t.to_vec()).into(); s.send_tls13_tickets = 0; s.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
     let mut c = rustls::ClientConfig::builder_with_provider(how).with_protocol_versions(&[&rustls::version::TLS13])?.dangerous().with_custom_certificate_verifier(only).with_client_cert_resolver(Arc::new(rustls::client::AlwaysResolvesClientRawPublicKeys::new(mine)));
     c.alpn_protocols = TALK.map(|t| t.to_vec()).into(); c.resumption = rustls::client::Resumption::disabled(); c.enable_sni = false;
-    let mut t = TransportConfig::default(); t.keep_alive_interval(Some(Duration::from_secs(8))).max_idle_timeout(Some(VarInt::from_u32(20_000).into())).max_concurrent_uni_streams(VarInt::from_u32(240)).stream_receive_window(VarInt::from_u32(6 << 20)).datagram_send_buffer_size(48 << 10).send_fairness(false); let t = Arc::new(t);
+    let mut t = TransportConfig::default(); /* a friend who is silent this long is looked for again */ t.keep_alive_interval(Some(Duration::from_secs(2))).max_idle_timeout(Some(VarInt::from_u32(7_000).into())).max_concurrent_uni_streams(VarInt::from_u32(240)).stream_receive_window(VarInt::from_u32(6 << 20)).datagram_send_buffer_size(48 << 10).send_fairness(false); let t = Arc::new(t);
     let mut s = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(s)?)); s.transport_config(t.clone()); let mut c = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(c)?)); c.transport_config(t); Ok((s, c))
 }
 fn whose(c: &Connection) -> Option<Public> { c.peer_identity()?.downcast::<Vec<CertificateDer>>().ok()?.first()?.strip_prefix(&HEAD)?.try_into().ok() }
