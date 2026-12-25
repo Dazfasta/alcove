@@ -2,6 +2,10 @@
 //! Bytes (pictures, files) come beside the JSON, never inside it.
 use alcove_core::{keys::Code, link::{Setup, Step}, node::{CallState, Do, News, Node, Options, Show}, talk::{Change, Hash, Id, Msg}};
 mod voice;
+#[cfg(windows)] mod card;
+#[cfg(windows)] mod hear;
+#[cfg(windows)] mod pack;
+#[cfg(windows)] mod stream;
 use serde_json::{Value, json};
 use std::{sync::{Arc, Mutex, OnceLock}};
 
@@ -18,6 +22,8 @@ fn msg(m: &Msg) -> Value { json!({ "id": format!("{:x}", m.id), "mine": m.mine, 
 fn call(c: &CallState) -> Value { json!({ "inside": c.inside, "muted": c.muted, "music": c.music }) }
 
 fn news(n: News) {
+    // a stream is started and stopped right here, without the detour by the window
+    #[cfg(windows)] match &n { News::Watch(Some(h)) => { stream::go(*h); if *STREAM_SOUND.lock().unwrap() { hear::start(2, 0) } } News::Watch(None) => { stream::rest(); hear::stop(2) } News::Key => stream::whole(), _ => {} }
     let none: &[u8] = &[]; match n {
         News::Ready { name, color, friend, msgs, delivered, keyring, code } => tell(json!({ "is": "ready", "name": name, "color": color, "friend": friend.map(|f| json!({ "name": f.0, "number": f.1, "compared": f.2 })), "msgs": msgs.iter().map(msg).collect::<Vec<_>>(), "delivered": delivered, "keyring": keyring, "code": code.map(|c| json!({ "text": c.0, "made": c.1 })) }), none),
         News::Broken(e) => tell(json!({ "is": "broken", "text": e }), none),
@@ -33,6 +39,7 @@ fn news(n: News) {
     }
 }
 
+#[cfg(windows)] static STREAM_SOUND: Mutex<bool> = Mutex::new(false);
 fn wish(v: &Value, data: &[u8]) -> Option<Do> {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string(); let n = |k: &str| v[k].as_u64(); let b = |k: &str| v[k].as_bool().unwrap_or(false);
     Some(match v["do"].as_str()? {
@@ -53,7 +60,7 @@ fn safely<R>(or: R, f: impl FnOnce() -> R) -> R { std::panic::catch_unwind(std::
     let dir = String::from_utf8_lossy(unsafe { bytes(dir, len) }).into_owned(); safely(1, move || {
         let _ = HEAR.set(hear); let mut n = NODE.lock().unwrap(); if n.is_some() { return 0 }
         let node = Node::start(Options { dir: dir.into(), keyring: true, setup: || Setup { port: std::env::var("ALCOVE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0), bootstrap: std::env::var("ALCOVE_BOOT").ok().map(|b| vec![b]), ..Default::default() } });
-        let hear = node.hear.clone(); std::thread::spawn(move || { while let Ok(x) = hear.recv_blocking() { safely((), || news(x)) } }); *n = Some(Running { node }); 0
+        #[cfg(windows)] { *stream::FILM.lock().unwrap() = Some(node.air.film.clone()) } let hear = node.hear.clone(); std::thread::spawn(move || { while let Ok(x) = hear.recv_blocking() { safely((), || news(x)) } }); *n = Some(Running { node }); 0
     })
 }
 /// One wish, with bytes beside it for a file. 0: understood.
@@ -72,7 +79,11 @@ fn safely<R>(or: R, f: impl FnOnce() -> R) -> R { std::panic::catch_unwind(std::
 fn sound(v: &Value) -> Option<i32> {
     let b = |k: &str| v[k].as_bool().unwrap_or(false); match v["do"].as_str()? {
         "voice" => if b("on") { let air = NODE.lock().unwrap().as_ref().map(|r| r.node.air.clone()); Some(!air.is_some_and(voice::on) as i32) } else { voice::off(); Some(0) },
-        "mute" => { voice::mute(b("on")); Some(0) } "deafen" => { voice::deafen(b("on")); Some(0) } "volume" => { voice::volume(v["which"].as_str()?, v["v"].as_f64()? as f32); Some(0) } _ => None,
+        "mute" => { voice::mute(b("on")); Some(0) } "deafen" => { voice::deafen(b("on")); Some(0) } "volume" => { voice::volume(v["which"].as_str()?, v["v"].as_f64()? as f32); Some(0) }
+        #[cfg(windows)] "look" => { let on = b("on"); if on { Some(!stream::look() as i32) } else { stream::away(); Some(0) } }
+        #[cfg(windows)] "size" => { let n = |k: &str| v[k].as_f64().unwrap_or(0.0); stream::size(n("w") as u32, n("h") as u32, n("scale") as f32); Some(0) }
+        #[cfg(windows)] "hide" => { stream::hide(); hear::stop(2); Some(0) }
+        #[cfg(windows)] "hear" => { hear::start(1, v["pid"].as_u64()? as u32); Some(0) } #[cfg(windows)] "hearstop" => { hear::stop(1); Some(0) } _ => None,
     }
 }
 /// Samples in: kind 0 the microphone (one channel), 1 music and 2 a stream (two channels), 48000 a second.
@@ -89,4 +100,10 @@ fn sound(v: &Value) -> Option<i32> {
 #[unsafe(no_mangle)] pub unsafe extern "C" fn alcove_ask(json: *const u8, len: usize, to: *mut u8, room: usize) -> usize {
     let j = unsafe { bytes(json, len) }; let a = safely(String::from("null"), || serde_json::from_slice::<Value>(j).ok().and_then(|v| ask(&v)).unwrap_or(Value::Null).to_string()); if a.len() > room { return 0 } unsafe { std::ptr::copy_nonoverlapping(a.as_ptr(), to, a.len()) } a.len()
 }
-fn ask(_: &Value) -> Option<Value> { None }
+fn ask(v: &Value) -> Option<Value> { match v["do"].as_str()? { #[cfg(windows)] "apps" => Some(hear::apps()), #[cfg(windows)] "shown" => { use std::sync::atomic::Ordering::Relaxed; Some(json!([stream::SHOWN.swap(0, Relaxed), stream::TALL.load(Relaxed), stream::BROAD.load(Relaxed)])) } _ => None } }
+/// Something to stream: a GraphicsCaptureItem from Windows' own dialog. 0: fine.
+/// # Safety
+/// `item` is one, or null for the main screen.
+#[cfg(windows)] #[unsafe(no_mangle)] pub unsafe extern "C" fn alcove_show(item: *mut std::ffi::c_void, height: i32, fps: i32, sound: i32) -> i32 { safely(1, || { *STREAM_SOUND.lock().unwrap() = sound != 0; !unsafe { stream::show(item, height.max(0) as u32, fps.max(0) as u32) } as i32 }) }
+/// The sheet with the friend's pictures, for the window to show.
+#[cfg(windows)] #[unsafe(no_mangle)] pub extern "C" fn alcove_sheet() -> *mut std::ffi::c_void { safely(std::ptr::null_mut(), stream::chain) }

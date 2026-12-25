@@ -68,7 +68,8 @@ impl Link {
     pub fn new(me: Me, set: Setup) -> Result<Self> {
         let wire = Wire::open(set.port)?; let friends = Arc::new(RwLock::new(vec![])); let (s, c) = configs(&me, friends.clone())?;
         let mut end = Endpoint::new_with_abstract_socket(EndpointConfig::default(), Some(s), wire.clone(), Arc::new(TokioRuntime))?; end.set_default_client_config(c);
-        let mut b = Dht::builder(); if let Some(x) = &set.bootstrap { b.bootstrap(x); } let dht = b.build()?.as_async();
+        let mut b = Dht::builder(); // a port of its own: on Windows a torrent program on the usual one would get our answers
+        if let Ok(p) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.local_addr()) { b.port(p.port()); } if let Some(x) = &set.bootstrap { b.bootstrap(x); } let dht = b.build()?.as_async();
         let map = set.ask_router.then(|| { let m = portmapper::Client::default(); if let Some(p) = std::num::NonZeroU16::new(wire.port()) { m.update_local_port(p) } m.procure_mapping(); m });
         Ok(Link { end, wire, dht, map, me, friends })
     }

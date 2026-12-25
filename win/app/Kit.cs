@@ -27,7 +27,7 @@ static class Kit
     public static Button Press(string glyph, string tip, Action f, double w = 40, double h = 34) { var b = new Button { Content = Icon(glyph), Width = w, Height = h, Padding = new Thickness(0) }; Tip(b, tip); b.Click += (s, e) => f(); return b; }
     public static Button Bare(string glyph, string tip, Action f, double w = 36, double h = 34) { var b = Press(glyph, tip, f, w, h); b.Style = Sty("SubtleButtonStyle"); b.Padding = new Thickness(0); return b; }
     public static Button Word(string s, Action f, bool main = false) { var b = new Button { Content = s, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 36 }; if (main) b.Style = Sty("AccentButtonStyle"); b.Click += (o, e) => f(); return b; }
-    public static void Tip(DependencyObject o, string s) => ToolTipService.SetToolTip(o, s);
+    public static void Tip(DependencyObject o, string s) { ToolTipService.SetToolTip(o, s); if (o is Control) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(o, s); }      // the name is what a screen reader says
     public static T At<T>(this T e, int col = 0, int row = 0) where T : FrameworkElement { Grid.SetColumn(e, col); Grid.SetRow(e, row); return e; }
     public static T Pad<T>(this T e, double l, double t = 0, double r = 0, double b = 0) where T : FrameworkElement { e.Margin = new Thickness(l, t, r, b); return e; }
     public static Grid Cols(params GridLength[] w) { var g = new Grid(); foreach (var x in w) g.ColumnDefinitions.Add(new ColumnDefinition { Width = x }); return g; }
