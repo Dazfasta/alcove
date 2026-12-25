@@ -5,6 +5,20 @@ static partial class W
 {
     static readonly Dictionary<string, string> Sv = new()
     {
+        ["Tell me about new versions"] = "Säg till om nya versioner",
+        ["Asks GitHub twice a day. GitHub sees your address, but nothing else about you"] = "Frågar GitHub två gånger om dagen. GitHub ser din adress, men inget annat om dig",
+        ["Look now"] = "Leta nu",
+        ["The version you have"] = "Versionen du har",
+        ["Update"] = "Uppdatera",
+        ["Alcove {} is here"] = "Alcove {} finns nu",
+        ["Alcove is updated to {}"] = "Alcove är uppdaterad till {}",
+        ["You have the newest one"] = "Du har den senaste",
+        ["GitHub did not answer. Try again later"] = "GitHub svarade inte. Försök igen senare",
+        ["You are in a call. Update when you have left it"] = "Du är i ett samtal. Uppdatera när du har lämnat det",
+        ["Fetching: {} %"] = "Hämtar: {} %",
+        ["Putting it in place"] = "Lägger in den",
+        ["The update did not work"] = "Uppdateringen gick inte",
+        ["Try again"] = "Försök igen",
         ["Watching: {}"] = "Tittar: {}",
         ["Nobody is watching yet"] = "Ingen tittar än",
         ["Waiting for the others"] = "Väntar på de andra",

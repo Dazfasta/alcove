@@ -11,7 +11,8 @@ public partial class App : Application
     public App() { InitializeComponent(); UnhandledException += (s, e) => { try { File.AppendAllText(Path.Combine(Home, "wrong.txt"), DateTime.Now + " " + e.Exception + "\n"); } catch { } e.Handled = true; }; }
     protected override void OnLaunched(LaunchActivatedEventArgs a)
     {
-        Directory.CreateDirectory(Home);
+        Directory.CreateDirectory(Home); var arg = Environment.GetCommandLineArgs(); int k = Array.IndexOf(arg, "--replace");
+        if (k > 0 && arg.Length > k + 2) { new Thread(() => { try { Renew.Replace(int.Parse(arg[k + 1]), arg[k + 2]); } finally { Environment.Exit(0); } }).Start(); return; }
         if (!Own)
         {
             one = new Mutex(true, "Alcove-one-" + Environment.UserName, out bool first); var wake = new EventWaitHandle(false, EventResetMode.AutoReset, "Alcove-open-" + Environment.UserName);

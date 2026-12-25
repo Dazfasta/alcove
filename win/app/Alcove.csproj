@@ -5,7 +5,7 @@
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>Alcove</RootNamespace>
     <AssemblyName>Alcove</AssemblyName>
-    <Version>0.0.1</Version>
+    <Version>0.0.2</Version>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>

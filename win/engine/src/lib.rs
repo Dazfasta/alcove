@@ -106,7 +106,10 @@ fn sound(v: &Value) -> Option<i32> {
 #[unsafe(no_mangle)] pub unsafe extern "C" fn alcove_ask(json: *const u8, len: usize, to: *mut u8, room: usize) -> usize {
     let j = unsafe { bytes(json, len) }; let a = safely(String::from("null"), || serde_json::from_slice::<Value>(j).ok().and_then(|v| ask(&v)).unwrap_or(Value::Null).to_string()); if a.len() > room { return 0 } unsafe { std::ptr::copy_nonoverlapping(a.as_ptr(), to, a.len()) } a.len()
 }
-fn ask(v: &Value) -> Option<Value> { match v["do"].as_str()? { #[cfg(windows)] "apps" => Some(hear::apps()), #[cfg(windows)] "shown" => { use std::sync::atomic::Ordering::Relaxed; Some(json!([stream::SHOWN.swap(0, Relaxed), stream::TALL.load(Relaxed), stream::BROAD.load(Relaxed)])) } _ => None } }
+/// New versions: `look` and `fetch` take as long as the internet does, so the window asks on a thread of its own.
+fn ask(v: &Value) -> Option<Value> { use alcove_core::update; let dir = || std::path::PathBuf::from(v["dir"].as_str().unwrap_or(".")); match v["do"].as_str()? {
+    "version" => Some(json!(update::VERSION)), "percent" => Some(json!(update::percent())),
+    "newer" => Some(match update::look(&dir()) { Ok(n) => json!({ "version": n }), Err(e) => json!({ "wrong": e }) }), "fetch" => Some(match update::fetch(&dir()) { Ok(f) => json!({ "file": f.to_string_lossy() }), Err(e) => json!({ "wrong": e }) }), #[cfg(windows)] "apps" => Some(hear::apps()), #[cfg(windows)] "shown" => { use std::sync::atomic::Ordering::Relaxed; Some(json!([stream::SHOWN.swap(0, Relaxed), stream::TALL.load(Relaxed), stream::BROAD.load(Relaxed)])) } _ => None } }
 /// Something to stream: a GraphicsCaptureItem from Windows' own dialog. 0: fine.
 /// # Safety
 /// `item` is one, or null for the main screen.

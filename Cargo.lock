@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "alcove"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "alcove-core",
  "async-channel",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "alcove-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-channel",
  "aws-lc-rs",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "alcove-engine"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "alcove-core",
  "opus",

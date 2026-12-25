@@ -2,6 +2,7 @@ mod chat;
 mod face;
 mod kit;
 mod motion;
+mod renew;
 mod screen;
 mod sound;
 mod stage;
