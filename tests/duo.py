@@ -1,7 +1,7 @@
 """Two real windows on a hidden screen, driven like people would. Needs --features film builds.
 GSETTINGS_BACKEND=memory SCREEN=1920x1080 dbus-run-session -- sh hidden.sh python3 -B tests/duo.py OUT [BINARY-A] [BINARY-B]"""
 import os, subprocess, sys, time
-R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); OUT = os.path.abspath(sys.argv[1]); BIN = {"a": R + "/target/release/alcove", "b": R + "/target/release/alcove"}
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); OUT = os.path.abspath(sys.argv[1]); BIN = {r: R + "/target/release/alcove" for r in "abcd"}
 if len(sys.argv) > 2: BIN["a"] = sys.argv[2]
 if len(sys.argv) > 3: BIN["b"] = sys.argv[3]
 os.makedirs(OUT, exist_ok=True); P = {}; N = {}

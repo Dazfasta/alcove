@@ -7,3 +7,6 @@ pub fn row(gap: i32, class: &str) -> gtk::Box { bx(gtk::Orientation::Horizontal,
 pub fn col(gap: i32, class: &str) -> gtk::Box { bx(gtk::Orientation::Vertical, gap, class) }
 pub fn label(s: &str, class: &str) -> gtk::Label { let l = gtk::Label::new(Some(s)); l.set_xalign(0.0); for c in class.split_whitespace() { l.add_css_class(c) } l }
 pub fn icon(name: &str, tip: &str) -> gtk::Button { let b = gtk::Button::from_icon_name(name); b.add_css_class("icon"); b.set_tooltip_text(Some(tip)); b.set_valign(gtk::Align::Center); b }
+pub type Color = (f32, f32, f32);
+/// Everybody has a colour of their own, in the order they came.
+pub fn color_of(i: usize) -> Color { const C: [Color; 7] = [FRIEND, (0.62, 0.90, 0.62), (0.95, 0.66, 0.86), (0.99, 0.90, 0.50), (0.74, 0.71, 1.0), (0.50, 0.90, 0.86), (1.0, 0.62, 0.60)]; C[i % C.len()] }

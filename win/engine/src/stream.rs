@@ -1,6 +1,6 @@
 //! Streaming a screen or a window from Windows, and watching one. Nothing is made or sent until the friend watches.
 use crate::{card::{Card, Sheet, Shrink}, pack::{self, Packer, Unpacker}, tell};
-use alcove_core::film::{Film, Shot}; use serde_json::json;
+use alcove_core::{film::{Film, Shot}, keys::Public}; use serde_json::json;
 use std::{ffi::c_void, sync::{Mutex, atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, mpsc}, time::{Duration, Instant}};
 use windows::{Foundation::TypedEventHandler, Graphics::{Capture::*, DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat}, SizeInt32}, Win32::{Foundation::POINT, Graphics::{Direct3D11::*, Dxgi::{Common::*, IDXGIDevice}, Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint}}, System::WinRT::{Direct3D11::*, Graphics::Capture::IGraphicsCaptureItemInterop}}, core::{Interface, Result, factory}};
 
@@ -62,9 +62,9 @@ fn cast(item: GraphicsCaptureItem, most: u32, fps: u32, film: Film, stop: &mpsc:
 enum See { Shot(Shot), Size(u32, u32, f32), End }
 static SEE: Mutex<Option<mpsc::Sender<See>>> = Mutex::new(None); static CHAIN: Mutex<Option<usize>> = Mutex::new(None); static SIZE: Mutex<(u32, u32, f32)> = Mutex::new((640, 360, 1.0));
 pub static SHOWN: AtomicU32 = AtomicU32::new(0); pub static TALL: AtomicU32 = AtomicU32::new(0); pub static BROAD: AtomicU32 = AtomicU32::new(0);
-pub fn look() -> bool {
+pub fn look(who: Public) -> bool {
     away(); let Some(f) = film() else { return false }; let (tx, rx) = mpsc::channel(); *SEE.lock().unwrap() = Some(tx.clone()); SHOWN.store(0, Relaxed); TALL.store(0, Relaxed);
-    std::thread::Builder::new().name("watch".into()).spawn(move || { pack::start(); if let Err(e) = view(&rx) { tell(json!({ "is": "lookwrong", "text": e.message() }), &[]) } }).ok(); f.watch(Some(Box::new(move |s| { let _ = tx.send(See::Shot(s)); }))); true
+    std::thread::Builder::new().name("watch".into()).spawn(move || { pack::start(); if let Err(e) = view(&rx) { tell(json!({ "is": "lookwrong", "text": e.message() }), &[]) } }).ok(); f.watch(Some((who, Box::new(move |s| { let _ = tx.send(See::Shot(s)); })))); true
 }
 pub fn away() { if let Some(f) = film() { f.watch(None) } if let Some(t) = SEE.lock().unwrap().take() { let _ = t.send(See::End); } }
 pub fn size(w: u32, h: u32, scale: f32) { *SIZE.lock().unwrap() = (w, h, scale); if let Some(t) = &*SEE.lock().unwrap() { let _ = t.send(See::Size(w, h, scale)); } }

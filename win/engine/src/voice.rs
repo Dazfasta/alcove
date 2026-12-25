@@ -1,7 +1,7 @@
 //! Voice and music as small Opus packets, exactly as the Linux window makes them: one byte that says what it is, an RTP head,
 //! and the sound. The window gives and takes plain samples; everything in between happens here.
-use crate::tell; use alcove_core::node::Air; use opus::{Application, Bitrate, Channels, Decoder, Encoder};
-use serde_json::json; use std::{collections::BTreeMap, sync::Mutex};
+use crate::tell; use alcove_core::{keys::Public, node::Air}; use opus::{Application, Bitrate, Channels, Decoder, Encoder};
+use serde_json::json; use std::{collections::{BTreeMap, HashMap}, sync::Mutex};
 
 pub const KINDS: usize = 3;      // 0 voice, 1 music, 2 the sound of a stream. On the wire they are 1, 2 and 3
 pub const FRAME: usize = 960;    // 20 ms at 48000
@@ -37,30 +37,40 @@ impl In {
         let n = self.next?; self.next = Some(n + 1); let r = if let Some(p) = self.held.remove(&n) { self.dry = 0; self.dec.decode_float(&p, &mut o, false) } else { self.dry += 1; if self.dry > 12 && self.held.is_empty() { self.next = None; return None } match self.held.get(&(n + 1)).cloned() { Some(p) => self.dec.decode_float(&p, &mut o, true), None => self.dec.decode_float(&[], &mut o, false) } };
         self.held = self.held.split_off(&(n + 1)); match r { Ok(k) => { o.truncate(k * 2); Some(o) } Err(_) => None }
     }
-    fn pull(&mut self, to: &mut [f32], kind: usize) -> bool {
-        while self.ready.len() < to.len() { match self.frame() { Some(f) => { self.n += 1; if self.n.is_multiple_of(4) { tell(json!({ "is": "level", "who": WHO[kind], "v": loud(&f) }), &[]) } self.ready.extend(f) } None => break } }
+    fn pull(&mut self, to: &mut [f32], who: &Public, kind: usize) -> bool {
+        while self.ready.len() < to.len() { match self.frame() { Some(f) => { self.n += 1; if self.n.is_multiple_of(4) { tell(json!({ "is": "level", "who": WHO[kind], "from": crate::hex(who), "v": loud(&f) }), &[]) } self.ready.extend(f) } None => break } }
         let n = self.ready.len().min(to.len()); to[..n].copy_from_slice(&self.ready[..n]); to[n..].fill(0.0); self.ready.drain(..n); n > 0
     }
 }
-struct Voice { air: Air, ins: [In; KINDS], outs: [Option<Out>; KINDS], muted: bool, volume: [f32; KINDS], deaf: bool }
+/// How loud everything is, and each of the others. Kept between two calls.
+struct Loud { all: [f32; KINDS], one: Option<HashMap<Public, f32>>, deaf: bool }
+static LOUD: Mutex<Loud> = Mutex::new(Loud { all: [1.0, 0.7, 1.0], one: None, deaf: false });
+/// Everybody has their own way in, made when their first sound arrives.
+struct Voice { air: Air, ins: HashMap<(Public, usize), In>, outs: [Option<Out>; KINDS], muted: bool }
 static VOICE: Mutex<Option<Voice>> = Mutex::new(None);
-static HELD: Mutex<Vec<Vec<u8>>> = Mutex::new(vec![]);
+static HELD: Mutex<Vec<(Public, Vec<u8>)>> = Mutex::new(vec![]);
 
 pub fn on(air: Air) -> bool {
-    let go = || Some([In::new(WAIT[0])?, In::new(WAIT[1])?, In::new(WAIT[2])?]); let Some(ins) = go() else { return false }; let mut v = VOICE.lock().unwrap(); let (volume, deaf, muted) = v.as_ref().map_or(([1.0, 0.7, 1.0], false, false), |v| (v.volume, v.deaf, v.muted)); let (volume, deaf) = KEPT.lock().unwrap().unwrap_or((volume, deaf));
-    *v = Some(Voice { air: air.clone(), ins, outs: [Out::new(0), None, None], muted, volume, deaf }); drop(v); HELD.lock().unwrap().clear(); air.listen(Some(Box::new(|b| if (1..=KINDS as u8).contains(b.first().unwrap_or(&0)) && b.len() < 4000 { HELD.lock().unwrap().push(b.to_vec()) }))); true
+    let mut v = VOICE.lock().unwrap(); let muted = v.as_ref().is_some_and(|v| v.muted); *v = Some(Voice { air: air.clone(), ins: HashMap::new(), outs: [Out::new(0), None, None], muted }); drop(v); HELD.lock().unwrap().clear();
+    air.listen(Some(Box::new(|w, b| if (1..=KINDS as u8).contains(b.first().unwrap_or(&0)) && b.len() < 4000 { let mut h = HELD.lock().unwrap(); if h.len() < 4000 { h.push((*w, b.to_vec())) } }))); true
 }
-static KEPT: Mutex<Option<([f32; KINDS], bool)>> = Mutex::new(None);
-pub fn off() { if let Some(v) = VOICE.lock().unwrap().take() { v.air.listen(None); *KEPT.lock().unwrap() = Some((v.volume, v.deaf)) } }
+pub fn off() { if let Some(v) = VOICE.lock().unwrap().take() { v.air.listen(None) } }
 fn with<R>(f: impl FnOnce(&mut Voice) -> R) -> Option<R> { VOICE.lock().unwrap().as_mut().map(f) }
 pub fn mute(y: bool) { with(|v| v.muted = y); }
-pub fn deafen(y: bool) { with(|v| v.deaf = y); let mut k = KEPT.lock().unwrap(); let old = k.unwrap_or(([1.0, 0.7, 1.0], false)); *k = Some((old.0, y)) }
-pub fn volume(which: &str, x: f32) { let i = match which { "voice" => 0, "music" => 1, "show" => 2, _ => return }; let x = x.clamp(0.0, 2.0); with(|v| v.volume[i] = x); let mut k = KEPT.lock().unwrap(); let mut old = k.unwrap_or(([1.0, 0.7, 1.0], false)); old.0[i] = x; *k = Some(old) }
+pub fn deafen(y: bool) { LOUD.lock().unwrap().deaf = y }
+pub fn volume(which: &str, x: f32) { let i = match which { "voice" => 0, "music" => 1, "show" => 2, _ => return }; LOUD.lock().unwrap().all[i] = x.clamp(0.0, 2.0) }
+/// How loud one of the others is, only for me.
+pub fn one(who: Public, x: f32) { LOUD.lock().unwrap().one.get_or_insert_default().insert(who, x.clamp(0.0, 2.0)); }
+/// Somebody stood up.
+pub fn gone(who: &Public) { with(|v| v.ins.retain(|k, _| k.0 != *who)); }
 /// Samples from the microphone (one channel) or from music and streams (two).
 pub fn give(kind: usize, pcm: &[f32]) { if kind >= KINDS { return } with(|v| { let quiet = kind == 0 && v.muted; if v.outs[kind].is_none() { v.outs[kind] = Out::new(kind) } let air = v.air.clone(); if let Some(o) = &mut v.outs[kind] { o.put(pcm, &air, quiet) } }); }
 /// The next sound for the speakers, everything mixed, two channels.
 pub fn next(to: &mut [f32]) {
-    to.fill(0.0); let new = std::mem::take(&mut *HELD.lock().unwrap()); with(|v| { for b in new { v.ins[b[0] as usize - 1].take(&b[1..]) } let mut one = vec![0f32; to.len()]; for k in 0..KINDS { if v.ins[k].pull(&mut one, k) && !v.deaf { for (a, b) in to.iter_mut().zip(&one) { *a += b * v.volume[k] } } } for x in to { *x = x.clamp(-1.0, 1.0) } });
+    to.fill(0.0); let new = std::mem::take(&mut *HELD.lock().unwrap()); with(|v| {
+        for (w, b) in new { let k = b[0] as usize - 1; if let std::collections::hash_map::Entry::Vacant(e) = v.ins.entry((w, k)) { let Some(i) = In::new(WAIT[k]) else { continue }; e.insert(i); } if let Some(i) = v.ins.get_mut(&(w, k)) { i.take(&b[1..]) } }
+        let loud = LOUD.lock().unwrap(); let mut one = vec![0f32; to.len()]; for ((w, k), i) in &mut v.ins { if i.pull(&mut one, w, *k) && !loud.deaf { let x = loud.all[*k] * if *k == 0 { loud.one.as_ref().and_then(|o| o.get(w)).copied().unwrap_or(1.0) } else { 1.0 }; for (a, b) in to.iter_mut().zip(&one) { *a += b * x } } } for x in to { *x = x.clamp(-1.0, 1.0) }
+    });
 }
 
 #[cfg(test)]
@@ -69,7 +79,7 @@ mod tests {
     fn rtp(seq: u16, d: &[u8]) -> Vec<u8> { let mut b = vec![0x80, 96]; b.extend(seq.to_be_bytes()); b.extend([0; 4]); b.extend([0, 0, 0, 7]); b.extend(d); b }
     fn sounds(n: usize) -> Vec<Vec<u8>> { let mut e = Encoder::new(48_000, Channels::Mono, Application::Voip).unwrap(); (0..n).map(|k| { let f: Vec<f32> = (0..FRAME).map(|i| ((k * FRAME + i) as f32 * 0.05).sin() * 0.4).collect(); let mut b = vec![0; 900]; let n = e.encode_float(&f, &mut b).unwrap(); b.truncate(n); b }).collect() }
     #[test] fn out_of_order_lost_and_past_the_last_number() {
-        let s = sounds(60); let mut i = In::new(3).unwrap(); let first = 65_520u16; let mut o = vec![0f32; FRAME * 2]; let mut heard = 0; for k in 0..60usize { let j = if k % 10 == 4 { k + 1 } else if k % 10 == 5 { k - 1 } else { k }; if k % 13 != 7 { i.take(&rtp(first.wrapping_add(j as u16), &s[j])) } if i.pull(&mut o, 0) && loud(&o) > 0.5 { heard += 1 } } assert!(heard >= 54, "{heard}"); assert!(i.held.len() < 8);
+        let s = sounds(60); let mut i = In::new(3).unwrap(); let first = 65_520u16; let mut o = vec![0f32; FRAME * 2]; let mut heard = 0; for k in 0..60usize { let j = if k % 10 == 4 { k + 1 } else if k % 10 == 5 { k - 1 } else { k }; if k % 13 != 7 { i.take(&rtp(first.wrapping_add(j as u16), &s[j])) } if i.pull(&mut o, &[0; 32], 0) && loud(&o) > 0.5 { heard += 1 } } assert!(heard >= 54, "{heard}"); assert!(i.held.len() < 8);
     }
-    #[test] fn it_stops_when_nothing_comes_and_starts_again() { let s = sounds(20); let mut i = In::new(3).unwrap(); let mut o = vec![0f32; FRAME * 2]; for k in 0..6 { i.take(&rtp(k, &s[k as usize])) } for _ in 0..40 { i.pull(&mut o, 0); } assert!(i.next.is_none()); for k in 9000..9004u16 { i.take(&rtp(k, &s[(k - 9000) as usize])) } assert!(i.pull(&mut o, 0)); i.take(&[1, 2, 3]); i.take(&rtp(9005, &[])) }
+    #[test] fn it_stops_when_nothing_comes_and_starts_again() { let s = sounds(20); let mut i = In::new(3).unwrap(); let mut o = vec![0f32; FRAME * 2]; for k in 0..6 { i.take(&rtp(k, &s[k as usize])) } for _ in 0..40 { i.pull(&mut o, &[0; 32], 0); } assert!(i.next.is_none()); for k in 9000..9004u16 { i.take(&rtp(k, &s[(k - 9000) as usize])) } assert!(i.pull(&mut o, &[0; 32], 0)); i.take(&[1, 2, 3]); i.take(&rtp(9005, &[])) }
 }

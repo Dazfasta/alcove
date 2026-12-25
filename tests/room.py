@@ -1,0 +1,22 @@
+"""Three real windows in one room: they meet through each other, write, talk, stream, part, and come back. Run like duo.py."""
+import atexit, os, subprocess, sys, time
+from duo import P, R, do, meet, start, until
+def screen(n):
+    p = subprocess.Popen(["dbus-run-session", "--", "sh", R + "/hidden.sh", "/usr/bin/python3", "-I", R + "/tests/pattern.py", "400"], env={**os.environ, "NAME": f"pattern-{os.getpid()}-{n}", "SCREEN": "1920x1080"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); atexit.register(p.terminate); return p.stdout.readline().strip()
+def talks(x): return x.startswith("true")
+meet("sv"); do("a", "say from before"); until("b", "text", lambda x: "from before" in x, "text between the first two")
+# Bo opens the door for Carl
+do("b", "add"); time.sleep(.6); do("b", "shot room-more"); do("b", "make"); c = until("b", "code", lambda x: x.startswith("alcove-"), "a code for the third"); start("c"); time.sleep(2); do("c", "add"); do("c", "name Carl"); do("c", "have"); do("c", "paste " + c)
+until("b", "online Carl", lambda x: x == "true", "Bo sees Carl"); until("a", "online Carl", lambda x: x == "true", "Anna meets Carl without a code"); until("c", "online Anna", lambda x: x == "true", "Carl meets Anna")
+print("OK  same number" if do("a", "number Carl") == do("c", "number Anna") else "WRONG number"); do("a", "shot room-number"); [do(r, "same") for r in "abc"]; time.sleep(.7)
+do("c", "say hello everybody"); [until(r, "text", lambda x: "-hello everybody" in x, f"{r} reads Carl") for r in "ab"]; do("a", "like 👍"); do("b", "like 👍"); do("a", "say hi Carl!"); until("c", "text", lambda x: "hi Carl!" in x, "Carl reads Anna"); print("OK  Carl does not see the old" if "from before" not in do("c", "text") else "WRONG Carl sees the old")
+for r in "abc": do(r, "join")
+until("a", "them Carl", talks, "Carl is in the lounge"); until("c", "them Anna", talks, "Anna is in the lounge"); [do(r, "heard") for r in "abc"]; time.sleep(3); [until(r, "heard", lambda x: float(x) > .2, f"{r} hears the others", 15) for r in "abc"]
+do("a", "pad Ba dum tss"); [until(r, "tune", lambda x: float(x) > .05, f"{r} hears the soundboard", 15) for r in "bc"]
+one, two = screen(1), screen(2); do("a", "show " + one); [until(r, "live Anna", lambda x: x == "true", f"{r} sees that Anna streams") for r in "bc"]; do("b", "watch Anna"); do("c", "watch Anna"); [until(r, "fps", lambda x: int(x.split()[0]) > 20, f"{r} watches", 25) for r in "bc"]; until("a", "viewers", lambda x: x == "2", "two are watching"); time.sleep(1.5)
+do("b", "show " + two); until("c", "live Bo", lambda x: x == "true", "two streams at once"); do("c", "watch Bo"); until("c", "fps", lambda x: "Bo" in x and int(x.split()[0]) > 20, "Carl changes to the other stream", 25); until("a", "viewers", lambda x: x == "1", "one is left with Anna"); print("   Bo still watches:", do("b", "fps")); [do(r, "shot room-" + r) for r in "abc"]
+do("c", "watch off"); do("a", "stopshow"); do("b", "stopshow"); do("c", "leave"); until("a", "them Carl", lambda x: x.startswith("false"), "Carl stood up"); [do(r, "heard") for r in "ab"]; time.sleep(1.5); until("a", "heard", lambda x: float(x) > .2, "Anna and Bo still talk", 10); do("c", "join"); until("a", "them Carl", talks, "Carl sits down again"); time.sleep(1); do("c", "heard"); until("c", "heard", lambda x: float(x) > .2, "and hears them", 15)
+# Anna removes Carl; Bo is still a friend of both
+do("a", "remove Carl"); time.sleep(1); do("a", "say not for Carl"); until("b", "text", lambda x: "not for Carl" in x, "Bo reads on"); do("c", "say still here"); until("b", "text", lambda x: "still here" in x, "Bo and Carl go on"); time.sleep(1); print("OK  Carl hears nothing from Anna" if "not for Carl" not in do("c", "text") else "WRONG"); do("a", "ask Carl"); time.sleep(.7); do("a", "shot room-gone"); do("a", "again Carl"); until("a", "online Carl", lambda x: x == "true", "Carl may come back"); do("a", "say welcome back"); until("c", "text", lambda x: "welcome back" in x, "and reads again"); until("a", "text", lambda x: "still here" in x, "Anna gets what Carl said meanwhile")
+do("b", "quit"); until("a", "online Bo", lambda x: x == "false", "Bo went home"); do("a", "say just the two of us"); until("c", "text", lambda x: "just the two" in x, "Anna and Carl do not need Bo"); start("b", "sv"); until("b", "text", lambda x: "just the two" in x and "not for Carl" in x, "Bo is back and gets it")
+print("wrong:", [do(r, "wrong") for r in "abc"]); [do(r, "quit") for r in "abc"]; print("exit codes", [P[r].returncode for r in "abc"])

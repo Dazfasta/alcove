@@ -17,6 +17,8 @@ static class Kit
     public static Color C(uint v) => Color.FromArgb((byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
     public static SolidColorBrush B(uint v) => new(C(v));
     public static readonly Color Me = C(0xFF8FD4FF), Friend = C(0xFFFFC58A);
+    /// <summary>Everybody has a colour of their own, in the order they came.</summary>
+    public static Color ColorOf(int i) => C(new[] { 0xFFFFC58Au, 0xFF9EE69Eu, 0xFFF2A8DBu, 0xFFFCE680u, 0xFFBDB5FFu, 0xFF80E6DBu, 0xFFFF9E99u }[i % 7]);
     public static Brush Res(string n) => (Brush)Application.Current.Resources[n];
     public static Style Sty(string n) => (Style)Application.Current.Resources[n];
     public static readonly SolidColorBrush Accent = B(0xFF8094FF), Quiet = B(0xFF9DA3B8), Green = B(0xFF4ADE80), Red = B(0xFFE5484D), Amber = B(0xFFF0B64A);

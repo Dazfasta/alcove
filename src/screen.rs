@@ -1,7 +1,7 @@
 //! Streaming a screen or a window, and watching one. The system's own dialog asks what may be seen, the graphics card packs
 //! the pictures, and nothing at all is made or sent until the friend watches.
 use crate::words::t;
-use alcove_core::film::Film;
+use alcove_core::{film::Film, keys::Public};
 use gst::{glib, prelude::*};
 use gtk::{gdk, gio, gio::prelude::*};
 use std::{cell::{Cell, RefCell}, collections::HashMap, os::fd::{AsRawFd, OwnedFd}, rc::Rc, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU32, Ordering}}, time::{Duration, Instant}};
@@ -126,21 +126,21 @@ const READERS: [(&str, &str); 9] = [("nvh264dec max-display-delay=0", "glupload 
 impl Viewer {
     pub fn new(film: Film) -> Rc<Self> { Rc::new(Viewer { run: RefCell::default(), film, shown: Default::default(), ever: Default::default(), size: Default::default(), way: Cell::new("") }) }
     /// Opens the eye. `show` gets the picture to put in the window. A way that fails before anything was seen makes room for the next.
-    pub fn start(self: &Rc<Self>, show: Rc<dyn Fn(gdk::Paintable)>, wrong: Rc<dyn Fn(String)>) { self.stop(); if let Err(e) = gst::init() { return wrong(e.to_string()) } static ONE: std::sync::Once = std::sync::Once::new(); ONE.call_once(|| { let _ = gst_gtk::plugin_register_static(); end_with_the_screen() }); *self.size.lock().unwrap() = (0, 0); self.attempt(0, show, wrong) }
-    fn attempt(self: &Rc<Self>, from: usize, show: Rc<dyn Fn(gdk::Paintable)>, wrong: Rc<dyn Fn(String)>) {
+    pub fn start(self: &Rc<Self>, who: Public, show: Rc<dyn Fn(gdk::Paintable)>, wrong: Rc<dyn Fn(String)>) { self.stop(); if let Err(e) = gst::init() { return wrong(e.to_string()) } static ONE: std::sync::Once = std::sync::Once::new(); ONE.call_once(|| { let _ = gst_gtk::plugin_register_static(); end_with_the_screen() }); *self.size.lock().unwrap() = (0, 0); self.attempt(who, 0, show, wrong) }
+    fn attempt(self: &Rc<Self>, who: Public, from: usize, show: Rc<dyn Fn(gdk::Paintable)>, wrong: Rc<dyn Fn(String)>) {
         self.stop(); self.shown.store(0, Ordering::Relaxed); let only = std::env::var("ALCOVE_READER").ok().and_then(|x| x.parse::<usize>().ok());
         for (i, (r, conv)) in READERS.iter().enumerate().skip(from).filter(|(i, r)| only.is_none_or(|o| o == *i) && gst::ElementFactory::find(r.0.split(' ').next().unwrap()).is_some()) {
             let (me, s2, w2, ever) = (Rc::downgrade(self), show.clone(), wrong.clone(), self.ever.clone()); ever.store(false, Ordering::Relaxed); let done = Cell::new(false);
-            let hear = move |m: &gst::Message| if let gst::MessageView::Error(e) = m.view() && !done.replace(true) { let e = e.error().to_string(); if ever.load(Ordering::Relaxed) { return w2(e) } eprintln!("alcove: {r}: {e}"); let (me, s2, w2) = (me.clone(), s2.clone(), w2.clone()); glib::idle_add_local_once(move || if let Some(m) = me.upgrade() { m.attempt(i + 1, s2, w2) }); };
-            match self.build(r, conv, hear) { Ok(p) => { self.way.set(r); return show(p) } Err(e) => eprintln!("alcove: {r}: {e}") }
+            let hear = move |m: &gst::Message| if let gst::MessageView::Error(e) = m.view() && !done.replace(true) { let e = e.error().to_string(); if ever.load(Ordering::Relaxed) { return w2(e) } eprintln!("alcove: {r}: {e}"); let (me, s2, w2) = (me.clone(), s2.clone(), w2.clone()); glib::idle_add_local_once(move || if let Some(m) = me.upgrade() { m.attempt(who, i + 1, s2, w2) }); };
+            match self.build(who, r, conv, hear) { Ok(p) => { self.way.set(r); return show(p) } Err(e) => eprintln!("alcove: {r}: {e}") }
         } wrong(t("This computer cannot unpack the stream. Install gst-libav or the GStreamer plugins for your graphics card.").into())
     }
-    fn build(&self, reader: &str, conv: &str, hear: impl Fn(&gst::Message) + 'static) -> Result<gdk::Paintable, String> {
+    fn build(&self, who: Public, reader: &str, conv: &str, hear: impl Fn(&gst::Message) + 'static) -> Result<gdk::Paintable, String> {
         let s = format!("appsrc name=in is-live=true format=time do-timestamp=true max-buffers=60 leaky-type=downstream caps=video/x-h264,stream-format=byte-stream,alignment=au ! h264parse ! {reader} ! {conv}queue max-size-buffers=2 leaky=downstream ! gtk4paintablesink name=show sync=false");
         let pipe = gst::parse::launch(&s).map_err(|e| e.to_string())?.downcast::<gst::Pipeline>().map_err(|_| "no pipeline")?; let show = pipe.by_name("show").ok_or("no screen")?; let p = show.property::<gdk::Paintable>("paintable"); let (n, size, ever) = (self.shown.clone(), self.size.clone(), self.ever.clone());
         show.static_pad("sink").ok_or("no pad")?.add_probe(gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM, move |_, i| { match &i.data { Some(gst::PadProbeData::Buffer(_)) => { ever.store(true, Ordering::Relaxed); n.fetch_add(1, Ordering::Relaxed); } Some(gst::PadProbeData::Event(e)) => if let gst::EventView::Caps(c) = e.view() && let Some(s) = c.caps().structure(0) { *size.lock().unwrap() = (s.get("width").unwrap_or(0), s.get("height").unwrap_or(0)) }, _ => {} } gst::PadProbeReturn::Ok });
         let src = pipe.by_name("in").and_downcast::<gst_app::AppSrc>().ok_or("no way in")?; let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { hear(m); glib::ControlFlow::Continue }).map_err(|e| e.to_string())?; let run = Run { pipe, _watch: watch, _door: None }; run.pipe.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
-        self.film.watch(Some(Box::new(move |s| { let mut b = gst::Buffer::from_slice(s.data); if !s.whole { b.get_mut().expect("ours").set_flags(gst::BufferFlags::DELTA_UNIT) } let _ = src.push_buffer(b); }))); self.run.replace(Some(run)); Ok(p)
+        self.film.watch(Some((who, Box::new(move |s| { let mut b = gst::Buffer::from_slice(s.data); if !s.whole { b.get_mut().expect("ours").set_flags(gst::BufferFlags::DELTA_UNIT) } let _ = src.push_buffer(b); })))); self.run.replace(Some(run)); Ok(p)
     }
     /// How many pictures since last time, and how big they are.
     pub fn count(&self) -> (u32, i32, i32) { let s = *self.size.lock().unwrap(); (self.shown.swap(0, Ordering::Relaxed), s.0, s.1) }

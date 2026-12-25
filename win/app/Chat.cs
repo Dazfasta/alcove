@@ -28,7 +28,7 @@ class Chat
     class Shown { public Msg M; public Border Card; public TextBlock Body; public StackPanel Likes; public bool Head; public TextBlock When; }
     static readonly string[] Rooms = { "general", "games", "pictures" }; const int Many = 300;
     readonly Main win; public readonly Grid All = Rows(Star, Auto, Auto, Auto); readonly StackPanel list = new() { VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(0, 0, 0, 8) }; readonly ScrollViewer scroll; readonly TextBox text; readonly TextBlock writes = Text("", 12.5, false, Quiet), barText = Text("", 13, false, Quiet); readonly StackPanel writing; readonly Border bar; readonly Button jump, send;
-    List<Msg> talk = new(); readonly List<Shown> shown = new(); readonly Dictionary<string, byte[]> files = new(); readonly List<(string H, Action<byte[]> F)> wants = new(); int at, much = Many, typing; long delivered; string day = ""; bool? last; bool stick = true; string answering, editing; DateTime? typed; string mine = null, theirs = null; readonly StackPanel tools; Shown pointed;
+    List<Msg> talk = new(); readonly List<Shown> shown = new(); readonly Dictionary<string, byte[]> files = new(); readonly List<(string H, Action<byte[]> F)> wants = new(); int at, much = Many, typing; long delivered; string day = ""; string last; bool stick = true; string answering, editing; DateTime? typed; string known = null; readonly List<string> writers = new(); readonly StackPanel tools; Shown pointed;
 
     public Chat(Main w)
     {
@@ -50,14 +50,16 @@ class Chat
         // ---- one little toolbar, moved to the message under the pointer
         tools = Row(1); foreach (var e in new[] { "👍", "😂", "❤️" }) { var b = new Button { Content = e, Style = Sty("SubtleButtonStyle"), Width = 32, Height = 30, Padding = new Thickness(0) }; b.Click += (s, _) => { if (pointed != null) Like(pointed.M.Id, e); }; tools.Children.Add(b); }
         void Tool(string g, string tip, Action<Msg> f) { var b = Bare(g, T(tip), () => { if (pointed != null) f(pointed.M); }, 32, 30); b.Tag = tip; ((FontIcon)b.Content).FontSize = 13; tools.Children.Add(b); }
-        Tool("\uE97A", "Answer", m => { Doing(T("Answering") + "  " + (m.Mine ? T("yourself") : win.Friend_) + "  " + m.Says.Replace('\n', ' ')); answering = m.Id; }); Tool("\uE8C8", "Copy", m => { var p = new DataPackage(); p.SetText(m.Text); Clipboard.SetContent(p); }); Tool("\uE70F", "Edit", Edit); Tool("\uE74D", "Delete", m => Engine.Do("delete", ("id", m.Id)));
+        Tool("\uE97A", "Answer", m => { Doing(T("Answering") + "  " + (m.Mine ? T("yourself") : Name(m)) + "  " + m.Says.Replace('\n', ' ')); answering = m.Id; }); Tool("\uE8C8", "Copy", m => { var p = new DataPackage(); p.SetText(m.Text); Clipboard.SetContent(p); }); Tool("\uE70F", "Edit", Edit); Tool("\uE74D", "Delete", m => Engine.Do("delete", ("id", m.Id)));
     }
     static readonly Brush Back = B(0xFF2A2E3E);
 
     // ---------------- what the engine says
     public void Start(List<Msg> m) { talk = m; Fill(); }
-    public void Names() { string a = win.Me_, b = win.Friend_; if (a == mine && b == theirs) return; mine = a; theirs = b; writes.Text = T("{} is writing", b); Fill(); }
-    string Name(bool m) => m ? win.Me_ : win.Friend_;
+    public void Names() { var a = win.Me_ + "\n" + string.Join("\n", win.Mates.Select(m => m.Who + m.Name)); if (a == known) return; known = a; Fill(); }
+    /// <summary>Somebody writes, or stops.</summary>
+    public void Writing(string who, bool on) { writers.Remove(who); if (on) writers.Add(who); if (writers.Count > 0) writes.Text = T("{} is writing", string.Join(", ", writers.Select(win.NameOf))); Types(writers.Count > 0); }
+    string Name(Msg m) => m.Mine ? win.Me_ : win.NameOf(m.Who); Windows.UI.Color Colour(Msg m) => m.Mine ? Me : win.Of(m.Who)?.Color ?? Friend;
     public void Delivered(long n) { delivered = n; foreach (var s in shown) if (s.M.Mine && s.M.Nr <= n) s.Card.Opacity = 1; }
     public int? Changed(string what, string id, string emoji, Msg m)
     {
@@ -85,10 +87,10 @@ class Chat
     {
         var t = DateTimeOffset.FromUnixTimeMilliseconds(m.At).LocalDateTime; var d = t.ToString("yyyy-MM-dd");
         if (d != day) { day = d; last = null; string s = t.Date == DateTime.Today ? T("Today") : t.Date == DateTime.Today.AddDays(-1) ? T("Yesterday") : t.ToString("d MMMM yyyy"); var g = Cols(Star, Auto, Star); foreach (int i in new[] { 0, 2 }) g.Children.Add(new Border { Height = 1, Background = B(0x14FFFFFF), VerticalAlignment = VerticalAlignment.Center }.At(i)); g.Children.Add(Text(s, 12, true, Quiet).At(1).Pad(14, 0, 14)); list.Children.Add(g.Pad(24, 14, 24, 4)); }
-        bool head = last != m.Mine || m.Answers != null; last = m.Mine; var col = new StackPanel { Spacing = 2 }; var x = new Shown { M = m, Head = head };
-        if (m.Answers != null && talk.Find(q => q.Id == m.Answers) is Msg q) { var f = new Face(16, q.Mine ? Me : Friend) { Name_ = Name(q.Mine) }; var r = Row(7, new Border { Width = 22, Height = 8, BorderBrush = B(0xFF4A5068), BorderThickness = new Thickness(2, 2, 0, 0), CornerRadius = new CornerRadius(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom }, f, Text(Name(q.Mine), 13, true), Text(q.Says.Replace('\n', ' '), 13, false, Quiet)); r.Pad(19, 0, 0, 2); r.Background = B(0); ((TextBlock)r.Children[3]).MaxWidth = 460; r.Tapped += (s, e) => To(q.Id); col.Children.Add(r); }
+        bool head = last != (m.Who ?? "me") || m.Answers != null; last = m.Who ?? "me"; var col = new StackPanel { Spacing = 2 }; var x = new Shown { M = m, Head = head };
+        if (m.Answers != null && talk.Find(q => q.Id == m.Answers) is Msg q) { var f = new Face(16, Colour(q)) { Name_ = Name(q) }; var r = Row(7, new Border { Width = 22, Height = 8, BorderBrush = B(0xFF4A5068), BorderThickness = new Thickness(2, 2, 0, 0), CornerRadius = new CornerRadius(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom }, f, Text(Name(q), 13, true), Text(q.Says.Replace('\n', ' '), 13, false, Quiet)); r.Pad(19, 0, 0, 2); r.Background = B(0); ((TextBlock)r.Children[3]).MaxWidth = 460; r.Tapped += (s, e) => To(q.Id); col.Children.Add(r); }
         var row = Cols(Px(38), Star); row.ColumnSpacing = 14; var v = Col(2);
-        if (head) { row.Children.Add(new Face(38, m.Mine ? Me : Friend) { Name_ = Name(m.Mine), VerticalAlignment = VerticalAlignment.Top }); v.Children.Add(Row(9, Text(Name(m.Mine), 14.5, true), Text(t.ToString("HH:mm"), 12, false, Quiet))); } else { x.When = Text(t.ToString("HH:mm"), 10.5, false, Quiet); x.When.HorizontalAlignment = HorizontalAlignment.Center; x.When.Opacity = 0; row.Children.Add(x.When); }
+        if (head) { row.Children.Add(new Face(38, Colour(m)) { Name_ = Name(m), VerticalAlignment = VerticalAlignment.Top }); v.Children.Add(Row(9, Text(Name(m), 14.5, true), Text(t.ToString("HH:mm"), 12, false, Quiet))); } else { x.When = Text(t.ToString("HH:mm"), 10.5, false, Quiet); x.When.HorizontalAlignment = HorizontalAlignment.Center; x.When.Opacity = 0; row.Children.Add(x.When); }
         x.Body = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 15, IsTextSelectionEnabled = true }; if (m.File == null) { Body(x.Body, m); v.Children.Add(x.Body); } else v.Children.Add(Shows(m.File)); if (m.Edited) Tip(x.Body, T("Edited")); x.Likes = Row(5); v.Children.Add(x.Likes); row.Children.Add(v.At(1)); col.Children.Add(row);
         x.Card = new Border { Child = new Grid { Children = { col } }, Padding = new Thickness(24, head ? 9 : 2, 24, 2), Background = B(0), Opacity = m.Mine && m.Nr > delivered ? .55 : 1, OpacityTransition = new ScalarTransition(), BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(260) } }; x.Card.PointerEntered += (s, e) => Point(x); x.Card.PointerExited += (s, e) => { if (pointed == x) Point(null); };
         shown.Add(x); Likes(x, null); list.Children.Add(x.Card); if (alive) { if (m.Mine) stick = true; x.Card.Loaded += (s, e) => Arrive(((Border)s).Child, 18); }
@@ -102,7 +104,7 @@ class Chat
     void Likes(Shown x, string fresh)
     {
         x.Likes.Children.Clear(); x.Likes.Visibility = x.M.Likes.Count > 0 ? Visibility.Visible : Visibility.Collapsed; x.Likes.Margin = new Thickness(0, x.M.Likes.Count > 0 ? 4 : 0, 0, 0);
-        foreach (var l in x.M.Likes) { var b = new Button { Content = $"{l.E}  {(l.Mine ? 1 : 0) + (l.Theirs ? 1 : 0)}", FontSize = 13, Padding = new Thickness(9, 2, 9, 3), MinHeight = 0, CornerRadius = new CornerRadius(12), Background = l.Mine ? new SolidColorBrush(Accent.Color) { Opacity = .2 } : B(0x10FFFFFF), BorderBrush = l.Mine ? new SolidColorBrush(Accent.Color) { Opacity = .6 } : B(0x12FFFFFF) }; b.Click += (s, e) => Like(x.M.Id, l.E); x.Likes.Children.Add(b); if (l.E == fresh) b.Loaded += (s, e) => Arrive(b, 0, .3f); }
+        foreach (var l in x.M.Likes) { var b = new Button { Content = $"{l.E}  {(l.Mine ? 1 : 0) + l.Theirs.Count}", FontSize = 13, Padding = new Thickness(9, 2, 9, 3), MinHeight = 0, CornerRadius = new CornerRadius(12), Background = l.Mine ? new SolidColorBrush(Accent.Color) { Opacity = .2 } : B(0x10FFFFFF), BorderBrush = l.Mine ? new SolidColorBrush(Accent.Color) { Opacity = .6 } : B(0x12FFFFFF) }; Tip(b, string.Join(", ", l.Theirs.Select(win.NameOf).Concat(l.Mine ? new[] { T("You") } : Array.Empty<string>()))); b.Click += (s, e) => Like(x.M.Id, l.E); x.Likes.Children.Add(b); if (l.E == fresh) b.Loaded += (s, e) => Arrive(b, 0, .3f); }
     }
     void Like(string id, string e) => Engine.Do("like", ("id", id), ("emoji", e));
     void Point(Shown x)
@@ -117,7 +119,7 @@ class Chat
     void Down(bool now = false) { scroll.UpdateLayout(); scroll.ChangeView(null, scroll.ScrollableHeight, null, now); }
     public void To(string id, bool glow = true) { int n = talk.Where(m => m.Room == at).Reverse().ToList().FindIndex(m => m.Id == id); if (n < 0) return; if (shown.All(s => s.M.Id != id)) { much = Math.Max(much, n + 40); Fill(); } stick = false; scroll.UpdateLayout(); var x = shown.Find(s => s.M.Id == id); if (x == null) return; var y = x.Card.TransformToVisual(list).TransformPoint(new()).Y; scroll.ChangeView(null, Math.Max(0, y - (glow ? scroll.ViewportHeight / 2.5 : 40)), null, !glow); if (glow) Glow(x); }
     /// <summary>The newest first, from every channel. Only looks in what is on this computer.</summary>
-    public IEnumerable<Hit> Search(string s) { s = s.Trim(); if (s == "") return Array.Empty<Hit>(); return Enumerable.Reverse(talk).Where(m => m.Text.Contains(s, StringComparison.CurrentCultureIgnoreCase) || m.File?.Name.Contains(s, StringComparison.CurrentCultureIgnoreCase) == true).Take(60).Select(m => new Hit { Id = m.Id, Room = m.Room, Who = $"{Name(m.Mine)} · #{T(Rooms[m.Room])} · {DateTimeOffset.FromUnixTimeMilliseconds(m.At).LocalDateTime:d MMM yyyy HH:mm}", What = m.Says.Replace('\n', ' ') }).ToList(); }
+    public IEnumerable<Hit> Search(string s) { s = s.Trim(); if (s == "") return Array.Empty<Hit>(); return Enumerable.Reverse(talk).Where(m => m.Text.Contains(s, StringComparison.CurrentCultureIgnoreCase) || m.File?.Name.Contains(s, StringComparison.CurrentCultureIgnoreCase) == true).Take(60).Select(m => new Hit { Id = m.Id, Room = m.Room, Who = $"{Name(m)} · #{T(Rooms[m.Room])} · {DateTimeOffset.FromUnixTimeMilliseconds(m.At).LocalDateTime:d MMM yyyy HH:mm}", What = m.Says.Replace('\n', ' ') }).ToList(); }
 
     // ---------------- writing and files
     void Doing(string s) { Stop(false); barText.Text = s; bar.Visibility = Visibility.Visible; text.Focus(FocusState.Programmatic); }

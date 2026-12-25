@@ -4,7 +4,9 @@
 use crate::{Result, keys::{Public, Secret, random}};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::Aead};
 use mainline::{MutableItem, SigningKey, async_dht::AsyncDht};
-use std::{net::{IpAddr, SocketAddr}, time::{SystemTime, UNIX_EPOCH}};
+use futures_lite::StreamExt;
+use std::{net::{IpAddr, SocketAddr}, time::{Duration, SystemTime, UNIX_EPOCH}};
+use tokio::{sync::mpsc, task::JoinSet};
 
 const DAY: u64 = 86400;
 /// Older notes than this are from somebody who has left.
@@ -41,13 +43,14 @@ impl Note {
 
 /// Leaves a note. Around midnight also at tomorrow's or yesterday's place, for a friend whose clock is a little off.
 pub async fn leave(dht: &AsyncDht, s: &Secret, side: Side, note: &Note) -> Result<usize> {
-    let mut stored = 0; for day in days(note.at) { let item = MutableItem::new(spot(s, side, day), &note.seal(s, side, day), note.at as i64, None); stored = stored.max(dht.put_mutable(item, None).await.map(|_| 1).map_err(|e| format!("{e:?}"))?) } Ok(stored)
+    let mut all = JoinSet::new(); for day in days(note.at) { let (item, dht) = (MutableItem::new(spot(s, side, day), &note.seal(s, side, day), note.at as i64, None), dht.clone()); all.spawn(async move { dht.put_mutable(item, None).await.map_err(|e| format!("{e:?}")) }); }
+    let (mut stored, mut wrong) = (0, None); while let Some(r) = all.join_next().await { match r { Ok(Ok(_)) => stored += 1, Ok(Err(e)) => wrong = Some(e), Err(_) => {} } } match wrong { Some(e) if stored == 0 => Err(e.into()), _ => Ok(stored) }
 }
-/// Looks for the friend's newest note.
+/// Looks for the friend's newest note. The first answer starts a short wait for a newer one; the strangers who never answer are not waited for.
 pub async fn look(dht: &AsyncDht, s: &Secret, side: Side) -> Option<Note> {
-    let t = now(); let mut best: Option<Note> = None;
-    for day in days(t) { let k = spot(s, side, day).verifying_key().to_bytes(); if let Some(i) = dht.get_mutable_most_recent(&k, None).await && let Some(n) = Note::open(i.value(), s, side, day) && n.at + STALE > t && n.at < t + 3600 && best.as_ref().is_none_or(|b| b.at < n.at) { best = Some(n) } }
-    best
+    let t = now(); let (to, mut from) = mpsc::unbounded_channel(); let mut all = JoinSet::new();
+    for day in days(t) { let (mut answers, s, to) = (dht.get_mutable(&spot(s, side, day).verifying_key().to_bytes(), None, None), *s, to.clone()); all.spawn(async move { while let Some(i) = answers.next().await { if let Some(n) = Note::open(i.value(), &s, side, day) && n.at + STALE > t && n.at < t + 3600 { let _ = to.send(n); } } }); }
+    drop(to); let mut best = from.recv().await?; let until = tokio::time::Instant::now() + Duration::from_millis(600); while let Ok(Some(n)) = tokio::time::timeout_at(until, from.recv()).await { if best.at < n.at { best = n } } Some(best)
 }
 fn days(t: u64) -> Vec<u64> { let (d, r) = (t / DAY, t % DAY); if r < 5400 { vec![d, d - 1] } else if r > DAY - 5400 { vec![d, d + 1] } else { vec![d] } }
 

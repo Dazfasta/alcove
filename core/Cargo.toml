@@ -9,6 +9,7 @@ description = "How two Alcoves find each other and talk, without a server"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
 aws-lc-rs = "1"
+futures-lite = "2"
 mainline = { version = "8", features = ["async"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync"] }
 blake3 = "1"

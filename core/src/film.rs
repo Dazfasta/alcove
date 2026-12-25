@@ -41,6 +41,7 @@ impl Film {
     pub(crate) fn here(&self) { let _ = self.rt.set(tokio::runtime::Handle::current()); }
     /// Somebody watches from now on, or not any more.
     pub(crate) fn way(&self, who: Public, c: Option<Connection>) { let mut w = self.ways.lock().unwrap(); match c { Some(c) => if w.get(&who).is_none_or(|x| x.c.stable_id() != c.stable_id()) { w.insert(who, Way { c, out: Arc::new(Mutex::new(Out { skip: true, ..Default::default() })), drop: watch::channel(0).0 }); } None => if let Some(x) = w.remove(&who) { x.clear() } } }
+    pub(crate) fn watched_by(&self, w: &Public) -> bool { self.ways.lock().unwrap().contains_key(w) }
     pub fn watchers(&self) -> usize { self.ways.lock().unwrap().len() }
     /// Throws away everything that has not arrived yet.
     pub fn clear(&self) { self.ways.lock().unwrap().values().for_each(Way::clear) }

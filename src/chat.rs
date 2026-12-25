@@ -2,7 +2,7 @@
 use crate::{face::{Dots, Face}, kit::*, motion::{Motion, Pose}, words::{t, t1}};
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use alcove_core::{node::{BIGGEST, Do}, talk::{Change, Hash, Id, Msg}};
+use alcove_core::{keys::Public, node::{BIGGEST, Do}, talk::{Change, Hash, Id, Msg}};
 use std::{cell::{Cell, RefCell}, collections::HashMap, rc::{Rc, Weak}, sync::Arc, time::{Duration, Instant}};
 pub type Tell = tokio::sync::mpsc::UnboundedSender<Do>;
 
@@ -11,10 +11,10 @@ struct Shown { id: Id, mine: bool, nr: u64, all: Motion, body: gtk::Label, likes
 enum Doing { Nothing, Answering(Id), Editing(Id) }
 
 pub struct Chat {
-    pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, friend: RefCell<String>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, typing: Cell<u32>, writes: gtk::Label, day: RefCell<String>,
+    pub all: gtk::Box, pub text: gtk::TextView, tell: Tell, me_name: RefCell<String>, others: RefCell<Vec<(Public, String, Color)>>, writers: RefCell<Vec<Public>>, delivered: Cell<u64>, files: RefCell<HashMap<Hash, Arc<Vec<u8>>>>, waiting: RefCell<Vec<(Hash, Box<dyn Fn(&Arc<Vec<u8>>)>)>>, typed: Cell<Option<Instant>>, typing: Cell<u32>, writes: gtk::Label, day: RefCell<String>,
     list: gtk::Box, page: Motion, scroll: gtk::ScrolledWindow, gliding: RefCell<Option<adw::TimedAnimation>>, hint: gtk::Label, send: Motion, writing: Motion, jump: Motion, stick: Cell<bool>,
     much: Cell<usize>, bar: Motion, bar_text: gtk::Label, doing: Cell<Doing>, tools: gtk::Box, pointed: Cell<Id>, held: Cell<bool>,
-    talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<bool>>, me: Weak<Chat>,
+    talk: RefCell<Vec<Msg>>, shown: RefCell<Vec<Shown>>, at: Cell<usize>, last: Cell<Option<Option<Public>>>, me: Weak<Chat>,
 }
 pub const ROOMS: [&str; 3] = ["general", "games", "pictures"];
 /// So many messages are put in the window at a time.
@@ -56,7 +56,7 @@ impl Chat {
 
         // one little toolbar, moved to the message under the pointer
         let tools = row(1, "tools"); tools.set_halign(gtk::Align::End); tools.set_valign(gtk::Align::Start); tools.set_margin_end(24);
-        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), friend: RefCell::default(), delivered: Cell::new(0), files: RefCell::default(), waiting: RefCell::default(), typed: Cell::new(None), typing: Cell::new(0), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
+        let c = Rc::new_cyclic(|me| Chat { all, text, tell, me_name: RefCell::default(), others: RefCell::default(), writers: RefCell::default(), delivered: Cell::new(0), files: RefCell::default(), waiting: RefCell::default(), typed: Cell::new(None), typing: Cell::new(0), writes, day: RefCell::default(), list, page, scroll, gliding: RefCell::default(), hint, send, writing, jump, stick: Cell::new(true), much: Cell::new(MANY), bar, bar_text, doing: Cell::new(Doing::Nothing), tools, pointed: Cell::new(0), held: Cell::new(false),
             talk: RefCell::default(), shown: RefCell::default(), at: Cell::new(0), last: Cell::new(None), me: me.clone() });
         for e in ["👍", "😂", "❤️"] { let b = gtk::Button::with_label(e); b.add_css_class("quick"); let w = c.me.clone(); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(c.pointed.get(), e) }); c.tools.append(&b) }
         let more = gtk::MenuButton::builder().icon_name("face-smile-symbolic").tooltip_text(t("React")).build(); let mc = gtk::EmojiChooser::new(); more.set_popover(Some(&mc)); c.tools.append(&more);
@@ -88,9 +88,12 @@ impl Chat {
         let d = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY); let w = c.me.clone(); d.connect_drop(move |_, v, _, _| { if let (Ok(l), Some(c)) = (v.get::<gdk::FileList>(), w.upgrade()) { for f in l.files() { c.send_file(f) } } true }); c.all.add_controller(d);
         c.fill(); c
     }
-    pub fn names(self: &Rc<Self>, me: &str, friend: &str) { if *self.me_name.borrow() == me && *self.friend.borrow() == friend { return } self.me_name.replace(me.into()); self.friend.replace(friend.into()); self.writes.set_text(&t1("{} is writing", friend)); self.fill() }
+    pub fn names(self: &Rc<Self>, me: &str, others: Vec<(Public, String, Color)>) { if *self.me_name.borrow() == me && *self.others.borrow() == others { return } self.me_name.replace(me.into()); self.others.replace(others); self.fill() }
     pub fn start(self: &Rc<Self>, msgs: Vec<Msg>) { self.talk.replace(msgs); self.fill() }
-    fn name(&self, mine: bool) -> String { if mine { self.me_name.borrow().clone() } else { self.friend.borrow().clone() } }
+    /// Who said it, and their colour.
+    fn name(&self, who: Option<Public>) -> (String, Color) { match who { None => (self.me_name.borrow().clone(), ME), Some(w) => self.others.borrow().iter().find(|o| o.0 == w).map_or_else(|| (t("Friend").to_string(), FRIEND), |o| (o.1.clone(), o.2)) } }
+    /// Somebody writes, or stops.
+    pub fn writing(self: &Rc<Self>, who: Public, on: bool) { let n = { let mut w = self.writers.borrow_mut(); w.retain(|x| *x != who); if on { w.push(who) } w.iter().map(|w| self.name(Some(*w)).0).collect::<Vec<_>>().join(", ") }; if !n.is_empty() { self.writes.set_text(&t1("{} is writing", &n)) } self.types(!n.is_empty()) }
     pub fn delivered(&self, n: u64) { self.delivered.set(n); for s in self.shown.borrow().iter() { if s.mine && s.nr <= n { s.card.remove_css_class("wait") } } }
     /// The engine says that something in the conversation changed. Gives the room when it is a new message that isn't shown.
     pub fn hear(self: &Rc<Self>, c: Change, m: Option<Msg>) -> Option<usize> {
@@ -137,7 +140,7 @@ impl Chat {
     /// The newest first, from every channel. Only looks in what is on this computer.
     pub fn search(&self, what: &str) -> Vec<(Id, usize, String, String)> {
         let what = what.trim().to_lowercase(); if what.is_empty() { return vec![] } self.talk.borrow().iter().rev().filter(|m| m.text.to_lowercase().contains(&what) || m.file.as_ref().is_some_and(|f| f.name.to_lowercase().contains(&what))).take(60)
-            .map(|m| { let d = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok().and_then(|d| d.format("%e %b %Y %H:%M").ok()).map(|s| s.trim().to_string()).unwrap_or_default(); (m.id, m.room as usize, format!("{} · #{} · {d}", self.name(m.mine), t(ROOMS[m.room.min(2) as usize])), says(m)) }).collect()
+            .map(|m| { let d = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok().and_then(|d| d.format("%e %b %Y %H:%M").ok()).map(|s| s.trim().to_string()).unwrap_or_default(); (m.id, m.room as usize, format!("{} · #{} · {d}", self.name(m.who).0, t(ROOMS[m.room.min(2) as usize])), says(m)) }).collect()
     }
     /// Goes to a message that search found, however old it is.
     pub fn to(self: &Rc<Self>, id: Id) {
@@ -159,10 +162,10 @@ impl Chat {
         let date = glib::DateTime::from_unix_local(m.at as i64 / 1000).ok(); let d = date.as_ref().and_then(|d| d.format("%F").ok()).map(|s| s.to_string()).unwrap_or_default(); let at = date.as_ref().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string()).unwrap_or_default();
         if *self.day.borrow() != d { let now = glib::DateTime::now_local().ok(); let is = |k: i32| now.as_ref().and_then(|n| n.add_days(k).ok()).and_then(|n| n.format("%F").ok()).is_some_and(|n| n == d.as_str()); let s = if is(0) { t("Today").to_string() } else if is(-1) { t("Yesterday").to_string() } else { date.as_ref().and_then(|x| x.format("%e %B %Y").ok()).map(|s| s.trim().to_string()).unwrap_or_default() };
             let day = row(12, "day"); for i in 0..3 { if i == 1 { day.append(&label(&s, "")) } else { let l = gtk::Separator::new(gtk::Orientation::Horizontal); l.set_hexpand(true); l.set_valign(gtk::Align::Center); day.append(&l) } } self.list.append(&day); self.day.replace(d); self.last.set(None) }
-        let first = self.last.replace(Some(m.mine)) != Some(m.mine) || m.answers.is_some(); let (n, c) = (self.name(m.mine), if m.mine { ME } else { FRIEND });
+        let first = self.last.replace(Some(m.who)) != Some(m.who) || m.answers.is_some(); let (n, c) = self.name(m.who);
         let out = col(3, "msg"); if first { out.add_css_class("first") }
         if let Some(q) = m.answers.and_then(|i| self.find(i)) {
-            let r = row(7, "quote"); let hook = row(0, "hook"); hook.set_size_request(24, 9); hook.set_valign(gtk::Align::End); r.append(&hook); let (qn, qc) = (self.name(q.mine), if q.mine { ME } else { FRIEND }); r.append(&Face::new(16, &qn, qc)); r.append(&label(&qn, "who"));
+            let r = row(7, "quote"); let hook = row(0, "hook"); hook.set_size_request(24, 9); hook.set_valign(gtk::Align::End); r.append(&hook); let (qn, qc) = self.name(q.who); r.append(&Face::new(16, &qn, qc)); r.append(&label(&qn, "who"));
             let l = label(&says(&q), ""); l.set_ellipsize(gtk::pango::EllipsizeMode::End); r.append(&l); r.set_cursor_from_name(Some("pointer")); let g = gtk::GestureClick::new(); let (w, id) = (self.me.clone(), q.id); g.connect_released(move |_, _, _, _| if let Some(c) = w.upgrade() { c.to(id) }); r.add_controller(g); out.append(&r);
         }
         let r = row(13, ""); let v = col(1, ""); v.set_hexpand(true); let mut when = None;
@@ -190,14 +193,14 @@ impl Chat {
     fn draw_likes(&self, m: &Msg, fresh: Option<&str>) {
         let all = self.shown.borrow(); let Some(s) = all.iter().find(|s| s.id == m.id) else { return }; while let Some(x) = s.likes.first_child() { s.likes.remove(&x) } s.likes.set_visible(!m.likes.is_empty());
         for (e, mine, theirs) in &m.likes {
-            let b = gtk::Button::with_label(&format!("{e}  {}", *mine as u8 + *theirs as u8)); b.add_css_class("like"); if *mine { b.add_css_class("mine") } let (w, id, em) = (self.me.clone(), m.id, e.clone()); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(id, &em) });
+            let b = gtk::Button::with_label(&format!("{e}  {}", *mine as usize + theirs.len())); b.add_css_class("like"); let mut who: Vec<String> = theirs.iter().map(|w| self.name(Some(*w)).0).collect(); if *mine { who.push(t("You").into()) } b.set_tooltip_text(Some(&who.join(", "))); if *mine { b.add_css_class("mine") } let (w, id, em) = (self.me.clone(), m.id, e.clone()); b.connect_clicked(move |_| if let Some(c) = w.upgrade() { c.like(id, &em) });
             let x = Motion::new(&b); s.likes.append(&x); if fresh == Some(e.as_str()) { x.set_pose(Pose { scale: 0.3, alpha: 0.0, ..Pose::REST }); x.spring(Pose::REST, 0.45, 420.0) }
         }
     }
     pub fn like(&self, id: Id, e: &str) { let _ = self.tell.send(Do::Like(id, e.into())); }
     fn do_it(&self, d: Doing, s: &str) { self.doing.set(d); self.bar_text.set_markup(s); self.bar.spring(Pose::REST, 0.8, 380.0); self.text.grab_focus(); }
     fn stop(&self, clear: bool) { if clear && matches!(self.doing.get(), Doing::Editing(_)) { self.text.buffer().set_text("") } self.doing.set(Doing::Nothing); self.bar.spring(Pose { open: 0.0, y: 14.0, alpha: 0.0, ..Pose::REST }, 1.0, 420.0) }
-    pub fn answer(self: &Rc<Self>, id: Id) { if let Some(m) = self.find(id) { self.do_it(Doing::Answering(id), &format!("{} <b>{}</b>  {}", t("Answering"), glib::markup_escape_text(&if m.mine { t("yourself").to_string() } else { self.name(false) }), glib::markup_escape_text(&says(&m).replace('\n', " ")))) } }
+    pub fn answer(self: &Rc<Self>, id: Id) { if let Some(m) = self.find(id) { self.do_it(Doing::Answering(id), &format!("{} <b>{}</b>  {}", t("Answering"), glib::markup_escape_text(&if m.mine { t("yourself").to_string() } else { self.name(m.who).0 }), glib::markup_escape_text(&says(&m).replace('\n', " ")))) } }
     fn edit(self: &Rc<Self>, id: Id) { if let Some(m) = self.find(id).filter(|m| m.mine && m.file.is_none()) { self.do_it(Doing::Editing(id), &format!("<b>{}</b>  {}", t("Editing"), t("Esc to cancel"))); self.text.buffer().set_text(&m.text) } }
     fn copy(self: &Rc<Self>, id: Id) { if let Some(m) = self.find(id) { self.all.clipboard().set_text(&m.text) } }
     fn delete(self: &Rc<Self>, id: Id) { let _ = self.tell.send(Do::Delete(id)); }
