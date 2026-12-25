@@ -9,10 +9,10 @@ use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, Signatu
 use std::{net::SocketAddr, sync::{Arc, RwLock}, time::{Duration, Instant}};
 use tokio::{sync::mpsc, task::JoinSet, time::{sleep, timeout}};
 
-/// What we speak, best first. `alcove/1` only had the chat, `alcove/2` also voice, and `alcove/3` streams.
-const TALK: [&[u8]; 3] = [b"alcove/3", b"alcove/2", b"alcove/1"];
-/// How much the friend's Alcove knows: 1 the chat, 2 voice, 3 streams.
-pub fn speaks(c: &Connection) -> u8 { c.handshake_data().and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok()).and_then(|d| d.protocol).and_then(|p| TALK.iter().position(|t| *t == p)).map_or(1, |i| 3 - i as u8) }
+/// What we speak, best first. `alcove/1` only had the chat, `alcove/2` also voice, `alcove/3` streams, and `alcove/4` more than two.
+const TALK: [&[u8]; 4] = [b"alcove/4", b"alcove/3", b"alcove/2", b"alcove/1"];
+/// How much the friend's Alcove knows: 1 the chat, 2 voice, 3 streams, 4 more than two.
+pub fn speaks(c: &Connection) -> u8 { c.handshake_data().and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok()).and_then(|d| d.protocol).and_then(|p| TALK.iter().position(|t| *t == p)).map_or(1, |i| 4 - i as u8) }
 const HEAD: [u8; 12] = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];      // what comes before an Ed25519 key
 
 /// Whose keys we accept. Everybody else is turned away before a single word is said.
@@ -54,7 +54,7 @@ fn whose(c: &Connection) -> Option<Public> { c.peer_identity()?.downcast::<Vec<C
 /// A friend, or somebody who is about to become one (`who` is not known yet the first time). There can be two secrets for a
 /// while: the new one, and the one before it in case the friend's computer went off before it got the new one.
 #[derive(Clone, Debug)]
-pub struct Friend { pub secrets: Vec<Secret>, pub side: Side, pub who: Option<Public> }
+pub struct Friend { pub secrets: Vec<(Secret, Side)>, pub who: Option<Public> }
 /// What is going on, for the little dot in the window.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step { Starting, Looking { seen_from_outside: bool, steady: bool }, Knocking, Connected }
@@ -65,11 +65,15 @@ pub struct Setup { pub port: u16, pub bootstrap: Option<Vec<String>>, pub ask_ro
 impl Default for Setup { fn default() -> Self { Setup { port: 0, bootstrap: None, ask_router: true } } }
 
 impl Link {
-    pub fn new(me: Me, set: Setup) -> Result<Self> {
+    pub fn new(me: Me, set: Setup) -> Result<Self> { let d = Self::notes(&set)?; Self::with(me, set, d) }
+    /// The network where the notes lie. All my friends share it; the line to each of them is its own.
+    pub fn notes(set: &Setup) -> Result<AsyncDht> {
+        let mut b = Dht::builder(); // a port of its own: on Windows a torrent program on the usual one would get our answers
+        if let Ok(p) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.local_addr()) { b.port(p.port()); } if let Some(x) = &set.bootstrap { b.bootstrap(x); } Ok(b.build()?.as_async())
+    }
+    pub fn with(me: Me, set: Setup, dht: AsyncDht) -> Result<Self> {
         let wire = Wire::open(set.port)?; let friends = Arc::new(RwLock::new(vec![])); let (s, c) = configs(&me, friends.clone())?;
         let mut end = Endpoint::new_with_abstract_socket(EndpointConfig::default(), Some(s), wire.clone(), Arc::new(TokioRuntime))?; end.set_default_client_config(c);
-        let mut b = Dht::builder(); // a port of its own: on Windows a torrent program on the usual one would get our answers
-        if let Ok(p) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.local_addr()) { b.port(p.port()); } if let Some(x) = &set.bootstrap { b.bootstrap(x); } let dht = b.build()?.as_async();
         let map = set.ask_router.then(|| { let m = portmapper::Client::default(); if let Some(p) = std::num::NonZeroU16::new(wire.port()) { m.update_local_port(p) } m.procure_mapping(); m });
         Ok(Link { end, wire, dht, map, me, friends })
     }
@@ -84,7 +88,7 @@ impl Link {
 
     /// Finds the friend and connects. Keeps trying for as long as it takes, and gently when it takes long.
     pub async fn meet(&self, f: &Friend, tell: impl Fn(Step)) -> Result<(Connection, Public)> {
-        tell(Step::Starting); self.wire.expect(f.secrets.iter().map(mark).collect()); if let Some(w) = f.who { self.allow(w) } self.dht.bootstrapped().await;
+        tell(Step::Starting); self.wire.expect(f.secrets.iter().map(|s| mark(&s.0)).collect()); if let Some(w) = f.who { self.allow(w) } self.dht.bootstrapped().await;
         let (found, mut finds) = mpsc::channel::<Connection>(8); let begun = Instant::now(); let mut knocks: JoinSet<()> = JoinSet::new(); let (mut left, mut mine): (Option<Instant>, Vec<SocketAddr>) = (None, vec![]); let mut theirs: Option<Note> = None; let mut trick: Option<Instant> = None;
         // letting somebody in and knocking go on at the same time: both routers have to see their own side speak first
         let door = { let (end, found) = (self.end.clone(), found.clone()); tokio::spawn(async move { while let Some(i) = end.accept().await { let found = found.clone(); tokio::spawn(async move { if let Ok(Ok(c)) = timeout(Duration::from_secs(8), i).await { let _ = found.send(c).await; } }); } }) };
@@ -92,14 +96,14 @@ impl Link {
         let search = async {
             loop {
                 let (now, steady) = self.addresses().await; let hard = steady == Some(false); let same = |a: &[SocketAddr], b: &[SocketAddr]| if hard { a.iter().map(|x| x.ip()).eq(b.iter().map(|x| x.ip())) } else { a == b };
-                if !now.is_empty() && (!same(&now, &mine) || left.is_none_or(|t| t.elapsed() > Duration::from_secs(600))) { let n = Note { who: self.me.public(), at: place::now(), addrs: now.clone(), hard }; let mut ok = false; for s in &f.secrets { ok |= place::leave(&self.dht, s, f.side, &n).await.is_ok() } if ok { left = Some(Instant::now()); mine = now } }
+                if !now.is_empty() && (!same(&now, &mine) || left.is_none_or(|t| t.elapsed() > Duration::from_secs(600))) { let n = Note { who: self.me.public(), at: place::now(), addrs: now.clone(), hard }; let mut ok = false; for (s, side) in &f.secrets { ok |= place::leave(&self.dht, s, *side, &n).await.is_ok() } if ok { left = Some(Instant::now()); mine = now } }
                 if theirs.is_none() { tell(Step::Looking { seen_from_outside: steady.is_some(), steady: steady.unwrap_or(false) }) }
-                for s in &f.secrets { if let Some(n) = place::look(&self.dht, s, f.side.other()).await && n.who != self.me.public() && f.who.is_none_or(|w| w == n.who) { if theirs.as_ref() != Some(&n) { if theirs.as_ref().is_none_or(|t| t.at < n.at) { self.allow(n.who); theirs = Some(n) } } } }
+                for (s, side) in &f.secrets { if let Some(n) = place::look(&self.dht, s, side.other()).await && n.who != self.me.public() && f.who.is_none_or(|w| w == n.who) { if theirs.as_ref() != Some(&n) { if theirs.as_ref().is_none_or(|t| t.at < n.at) { self.allow(n.who); theirs = Some(n) } } } }
                 if let Some(n) = &theirs { tell(Step::Knocking); for a in n.addrs.iter().copied() { if mine.contains(&a) { continue } let (end, wire, found) = (self.end.clone(), self.wire.clone(), found.clone());
                     knocks.spawn(async move { for _ in 0..8 { wire.poke(a, &[0]); sleep(Duration::from_millis(120)).await } if let Ok(k) = end.connect(a, "alcove") && let Ok(Ok(c)) = timeout(Duration::from_secs(7), k).await { let _ = found.send(c).await; } }); } }
                 // one of us sits behind a router that gives a new number to everybody: then it takes many doors
                 if let Some(n) = &theirs && n.hard != hard && begun.elapsed() > Duration::from_secs(3) && trick.is_none_or(|t| t.elapsed() > Duration::from_secs(22)) {
-                    trick = Some(Instant::now()); let out: Vec<SocketAddr> = n.addrs.iter().copied().filter(|a| match a.ip() { std::net::IpAddr::V4(i) => !i.is_private() && !i.is_loopback() && !i.is_link_local(), _ => false }).collect(); let m: Vec<_> = f.secrets.iter().map(mark).collect(); let wire = self.wire.clone();
+                    trick = Some(Instant::now()); let out: Vec<SocketAddr> = n.addrs.iter().copied().filter(|a| match a.ip() { std::net::IpAddr::V4(i) => !i.is_private() && !i.is_loopback() && !i.is_link_local(), _ => false }).collect(); let m: Vec<_> = f.secrets.iter().map(|s| mark(&s.0)).collect(); let wire = self.wire.clone();
                     if hard { knocks.spawn(wire.many_doors(out, m)); } else { let mut ips: Vec<_> = out.iter().map(|a| a.ip()).collect(); ips.dedup(); knocks.spawn(wire.knock_around(ips, m)); }
                 }
                 while knocks.try_join_next().is_some() {}
@@ -115,7 +119,7 @@ impl Link {
                 r = waiting.join_next(), if !waiting.is_empty() => if let Some(Ok(Some(r))) = r { return r },
             } }
         };
-        let answered = async { let mut k = self.wire.knocks.lock().await; while k.try_recv().is_ok() {} let mut tries: JoinSet<()> = JoinSet::new(); let mut known = vec![]; while let Some(a) = k.recv().await { if known.contains(&a) { continue } known.push(a); for s in &f.secrets { for _ in 0..3 { self.wire.poke(a, &mark(s)) } } let (end, found) = (self.end.clone(), found.clone()); tries.spawn(async move { if let Ok(k) = end.connect(a, "alcove") && let Ok(Ok(c)) = timeout(Duration::from_secs(7), k).await { let _ = found.send(c).await; } }); } std::future::pending::<()>().await };
+        let answered = async { let mut k = self.wire.knocks.lock().await; while k.try_recv().is_ok() {} let mut tries: JoinSet<()> = JoinSet::new(); let mut known = vec![]; while let Some(a) = k.recv().await { if known.contains(&a) { continue } known.push(a); for (s, _) in &f.secrets { for _ in 0..3 { self.wire.poke(a, &mark(s)) } } let (end, found) = (self.end.clone(), found.clone()); tries.spawn(async move { if let Ok(k) = end.connect(a, "alcove") && let Ok(Ok(c)) = timeout(Duration::from_secs(7), k).await { let _ = found.send(c).await; } }); } std::future::pending::<()>().await };
         tokio::select! { _ = answered => Err(Error::from("stopped")), r = agree => { tell(Step::Connected); Ok(r) } _ = search => Err(Error::from("stopped")) }
     }
     fn allow(&self, w: Public) { let mut f = self.friends.write().unwrap(); if !f.contains(&w) { f.push(w) } }
@@ -132,7 +136,7 @@ async fn shake(c: Connection, w: Public, pick: bool) -> Option<(Connection, Publ
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*; use crate::keys::Code;
-    pub fn pair() -> (Friend, Friend) { let s = Code::new().secret(); (Friend { secrets: vec![s], side: Side::A, who: None }, Friend { secrets: vec![s], side: Side::B, who: None }) }
+    pub fn pair() -> (Friend, Friend) { let s = Code::new().secret(); (Friend { secrets: vec![(s, Side::A)], who: None }, Friend { secrets: vec![(s, Side::B)], who: None }) }
     fn set(net: &mainline::Testnet) -> Setup { Setup { port: 0, bootstrap: Some(net.bootstrap.clone()), ask_router: false } }
     #[tokio::test(flavor = "multi_thread")] async fn two_find_each_other_and_talk() {
         let net = mainline::Testnet::builder(20).build().unwrap(); let (a, b) = (Link::new(Me::new(), set(&net)).unwrap(), Link::new(Me::new(), set(&net)).unwrap()); let (fa, fb) = pair();

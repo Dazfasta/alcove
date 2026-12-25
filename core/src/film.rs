@@ -1,8 +1,9 @@
 //! Moving pictures. Every picture goes on a stream of its own inside the encrypted connection, the oldest first. What gets lost
 //! on the way is sent again, and a late picture never holds up the voices or the chat. When the line cannot keep up, what is
 //! waiting is thrown away and a fresh whole picture is asked for: better a small jump than falling further and further behind.
+use crate::keys::Public;
 use quinn::{Connection, RecvStream};
-use std::{collections::BTreeMap, sync::{Arc, Mutex, OnceLock}, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, HashMap}, sync::{Arc, Mutex, OnceLock}, time::{Duration, Instant}};
 use tokio::sync::{Notify, watch};
 
 const MARK: [u8; 8] = *b"alcovepx"; const BIG: usize = 12 << 20;
@@ -15,8 +16,11 @@ impl Shot {
     fn head(nr: u32, whole: bool, at: u64) -> [u8; 32] { let mut h = [0; 32]; h[..8].copy_from_slice(&MARK); h[8..12].copy_from_slice(&nr.to_le_bytes()); h[12] = whole as u8; h[16..24].copy_from_slice(&at.to_le_bytes()); h }
 }
 type Eye = Box<dyn Fn(Shot) + Send + Sync>;
+/// The way to one of those who watch. One with a slow line does not hold up the others.
+struct Way { c: Connection, out: Arc<Mutex<Out>>, drop: watch::Sender<u64> }
 #[derive(Default)]
 struct Out { nr: u32, waiting: BTreeMap<u32, Instant>, skip: bool }
+impl Way { fn clear(&self) { let mut o = self.out.lock().unwrap(); o.waiting.clear(); o.skip = true; self.drop.send_modify(|n| *n += 1) } fn lag(&self) -> Duration { self.out.lock().unwrap().waiting.values().next().map_or(Duration::ZERO, |t| t.elapsed()) } }
 /// Puts the pictures back in order.
 #[derive(Default)]
 struct In { next: Option<u32>, early: BTreeMap<u32, Shot>, gap: Option<Instant>, asked: Option<Instant> }
@@ -31,31 +35,37 @@ impl In {
         let lost = self.next.is_none() || self.gap.is_some_and(|t| now - t > Duration::from_millis(250)); let ask = lost && self.asked.is_none_or(|t| now - t > Duration::from_millis(500)); if ask { self.asked = Some(now) } (out, ask)
     }
 }
-#[derive(Clone)]
-pub struct Film { conn: Arc<Mutex<Option<Connection>>>, rt: Arc<OnceLock<tokio::runtime::Handle>>, out: Arc<Mutex<Out>>, eye: Arc<Mutex<Option<(In, Eye)>>>, drop: watch::Sender<u64>, pub lost: Arc<Notify> }
-impl Default for Film { fn default() -> Self { Film { conn: Default::default(), rt: Default::default(), out: Default::default(), eye: Default::default(), drop: watch::channel(0).0, lost: Default::default() } } }
+#[derive(Clone, Default)]
+pub struct Film { ways: Arc<Mutex<HashMap<Public, Way>>>, rt: Arc<OnceLock<tokio::runtime::Handle>>, eye: Arc<Mutex<Option<(Public, In, Eye)>>>, asked: Arc<Mutex<Option<Instant>>>, pub lost: Arc<Notify> }
 impl Film {
     pub(crate) fn here(&self) { let _ = self.rt.set(tokio::runtime::Handle::current()); }
-    pub(crate) fn connect(&self, c: Option<Connection>) { self.clear(); *self.conn.lock().unwrap() = c }
+    /// Somebody watches from now on, or not any more.
+    pub(crate) fn way(&self, who: Public, c: Option<Connection>) { let mut w = self.ways.lock().unwrap(); match c { Some(c) => if w.get(&who).is_none_or(|x| x.c.stable_id() != c.stable_id()) { w.insert(who, Way { c, out: Arc::new(Mutex::new(Out { skip: true, ..Default::default() })), drop: watch::channel(0).0 }); } None => if let Some(x) = w.remove(&who) { x.clear() } } }
+    pub fn watchers(&self) -> usize { self.ways.lock().unwrap().len() }
     /// Throws away everything that has not arrived yet.
-    pub fn clear(&self) { let mut o = self.out.lock().unwrap(); o.waiting.clear(); o.skip = true; self.drop.send_modify(|n| *n += 1) }
-    /// How long the oldest picture on its way has been waiting, and how long the way there and back is.
-    pub fn lag(&self) -> (Duration, Duration) { (self.out.lock().unwrap().waiting.values().next().map_or(Duration::ZERO, |t| t.elapsed()), self.conn.lock().unwrap().as_ref().map_or(Duration::ZERO, |c| c.rtt())) }
-    /// Sends a picture. False means: start over with a whole one, please.
+    pub fn clear(&self) { self.ways.lock().unwrap().values().for_each(Way::clear) }
+    /// How long the oldest picture on its way has been waiting, and how long the way there and back is. The slowest one counts.
+    pub fn lag(&self) -> (Duration, Duration) { let w = self.ways.lock().unwrap(); (w.values().map(Way::lag).max().unwrap_or_default(), w.values().map(|w| w.c.rtt()).max().unwrap_or_default()) }
+    /// Sends a picture to everybody who watches. False means: start over with a whole one, please.
     pub fn send(&self, whole: bool, at: u64, data: Vec<u8>) -> bool {
-        let (Some(c), Some(rt)) = (self.conn.lock().unwrap().clone(), self.rt.get()) else { return true }; if data.len() > BIG { return false }
-        if self.lag().0 > Duration::from_millis(900) { self.clear(); if !whole { return false } }
-        let nr = { let mut o = self.out.lock().unwrap(); if o.skip && !whole { return false } o.skip = false; let n = o.nr; o.nr += 1; o.waiting.insert(n, Instant::now()); n }; let (out, mut gone) = (self.out.clone(), self.drop.subscribe());
-        rt.spawn(async move {
-            let go = async { let mut s = c.open_uni().await.ok()?; let _ = s.set_priority(-10 - (nr & 0x3fff_ffff) as i32); let done = async { s.write_all(&Shot::head(nr, whole, at)).await.ok()?; s.write_all(&data).await.ok()?; s.finish().ok()?; s.stopped().await.ok() }; tokio::select! { _ = done => {}, _ = gone.changed() => { let _ = s.reset(0u32.into()); } } Some(()) };
-            let _ = go.await; out.lock().unwrap().waiting.remove(&nr);
-        }); true
+        let Some(rt) = self.rt.get() else { return true }; if data.len() > BIG { return false } let ways = self.ways.lock().unwrap(); let (data, many, mut again) = (Arc::new(data), ways.len() > 1, false);
+        for w in ways.values() {
+            if w.lag() > Duration::from_millis(900) { w.clear() }
+            let nr = { let mut o = w.out.lock().unwrap(); if o.skip && !whole { again = true; continue } o.skip = false; let n = o.nr; o.nr += 1; o.waiting.insert(n, Instant::now()); n }; let (c, out, mut gone, data) = (w.c.clone(), w.out.clone(), w.drop.subscribe(), data.clone());
+            rt.spawn(async move {
+                let go = async { let mut s = c.open_uni().await.ok()?; let _ = s.set_priority(-10 - (nr & 0x3fff_ffff) as i32); let done = async { s.write_all(&Shot::head(nr, whole, at)).await.ok()?; s.write_all(&data).await.ok()?; s.finish().ok()?; s.stopped().await.ok() }; tokio::select! { _ = done => {}, _ = gone.changed() => { let _ = s.reset(0u32.into()); } } Some(()) };
+                let _ = go.await; out.lock().unwrap().waiting.remove(&nr);
+            });
+        }
+        // whole pictures are heavy: one slow friend may not make every picture a whole one for the rest
+        if again && many { let mut a = self.asked.lock().unwrap(); if a.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) { return true } *a = Some(Instant::now()) } !again
     }
-    /// Pictures are only taken in while somebody is watching.
-    pub fn watch(&self, f: Option<Eye>) { *self.eye.lock().unwrap() = f.map(|f| (In::default(), f)) }
-    pub(crate) async fn take(&self, h: [u8; 32], mut r: RecvStream) {
-        if self.eye.lock().unwrap().is_none() { let _ = r.stop(0u32.into()); return } let n = |a: usize| u32::from_le_bytes(h[a..a + 4].try_into().unwrap()); let Ok(data) = r.read_to_end(BIG).await else { return };
-        let s = Shot { nr: n(8), whole: h[12] == 1, at: u64::from_le_bytes(h[16..24].try_into().unwrap()), data }; if let Some((i, f)) = &mut *self.eye.lock().unwrap() { let (v, lost) = i.put(s, Instant::now()); for s in v { f(s) } if lost { self.lost.notify_one() } }
+    /// Pictures are only taken in from the one I watch.
+    pub fn watch(&self, f: Option<(Public, Eye)>) { *self.eye.lock().unwrap() = f.map(|(w, f)| (w, In::default(), f)) }
+    pub(crate) fn watching(&self) -> Option<Public> { self.eye.lock().unwrap().as_ref().map(|e| e.0) }
+    pub(crate) async fn take(&self, who: Public, h: [u8; 32], mut r: RecvStream) {
+        if self.watching() != Some(who) { let _ = r.stop(0u32.into()); return } let n = |a: usize| u32::from_le_bytes(h[a..a + 4].try_into().unwrap()); let Ok(data) = r.read_to_end(BIG).await else { return };
+        let s = Shot { nr: n(8), whole: h[12] == 1, at: u64::from_le_bytes(h[16..24].try_into().unwrap()), data }; if let Some((w, i, f)) = &mut *self.eye.lock().unwrap() && *w == who { let (v, lost) = i.put(s, Instant::now()); for s in v { f(s) } if lost { self.lost.notify_waiters() } }
     }
 }
 

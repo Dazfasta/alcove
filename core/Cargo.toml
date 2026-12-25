@@ -18,6 +18,7 @@ serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 async-channel = "2"
 portmapper = { version = "0.20", default-features = false }
+bytes = "1.12.2"
 
 [target.'cfg(not(windows))'.dependencies]
 oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
