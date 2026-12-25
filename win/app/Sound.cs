@@ -27,6 +27,8 @@ static class Sound
         [DllImport("alcove_engine")] static extern void alcove_next(float* to, nuint n);
         public static void Give(int kind, IntPtr p, int n) => alcove_give(kind, (float*)p, (nuint)n);
         public static void Give(int kind, float[] b) { fixed (float* p = b) alcove_give(kind, p, (nuint)b.Length); }
+        /// <summary>A microphone that works always hisses a little. Complete silence comes from none, or from one that is switched off.</summary>
+        public static bool Any(IntPtr p, int n) { var f = (float*)p; for (int i = 0; i < n; i++) if (f[i] > 6e-5f || f[i] < -6e-5f) return true; return false; }
         public static void Next(IntPtr p, int n) => alcove_next((float*)p, (nuint)n);
         public static void Later(IntPtr p, int n, Queue<float> q) { var f = (float*)p; lock (q) for (int i = 0; i < n; i++) f[i] = q.Count > 0 ? q.Dequeue() : 0; }
         public static double Keep(IntPtr p, int n, Queue<float> q) { var f = (float*)p; double r = 0; lock (q) for (int i = 0; i < n; i++) { r += f[i] * f[i]; if (q.Count < 96000) q.Enqueue(f[i]); } return n > 0 ? Math.Sqrt(r / n) : 0; }
@@ -37,7 +39,9 @@ static class Sound
     static AudioEncodingProperties Pcm(uint ch) { var p = AudioEncodingProperties.CreatePcm(48000, ch, 32); p.Subtype = "Float"; return p; }
     static async Task<DeviceInformation> Find(string id) { if (string.IsNullOrEmpty(id)) return null; try { return await DeviceInformation.CreateFromIdAsync(id); } catch { return null; } }      // not plugged in any more: what the system uses
     static void With(AudioFrame f, bool write, Action<IntPtr, int> go) { using var b = f.LockBuffer(write ? AudioBufferAccessMode.Write : AudioBufferAccessMode.Read); using var r = b.CreateReference(); r.As<IMemoryBufferByteAccess>().GetBuffer(out var p, out _); go(p, (int)b.Length); }
-    static void Give(AudioFrameOutputNode n, int kind) { using var f = n.GetFrame(); With(f, false, (p, len) => { if (len > 0) Raw.Give(kind, p, len / 4); }); }
+    static void Give(AudioFrameOutputNode n, int kind) { using var f = n.GetFrame(); With(f, false, (p, len) => { if (len <= 0) return; if (kind == 0 && !Alive && Raw.Any(p, len / 4)) Alive = true; Raw.Give(kind, p, len / 4); }); }
+    /// <summary>Whether anything has come from the microphone since this was last set to false.</summary>
+    public static volatile bool Alive; /* for tests */ public static volatile bool Pulled;
 
     static async Task<bool> Open(string mic, string @out, bool clean, Action<AudioDeviceInputNode> join)
     {
@@ -59,7 +63,7 @@ static class Sound
         catch { Close(); Engine.Do("voice", ("on", false)); return false; } finally { one.Release(); }
     }
     /// <summary>For tests: a microphone that ticks.</summary>
-    static void Pretend() { var b = new float[960]; long n = 0; var w = System.Diagnostics.Stopwatch.StartNew(); while (running) { for (int i = 0; i < 960; i++, n++) b[i] = n % 14400 < 2400 ? (float)Math.Sin(n * .06) * .5f : 0; Raw.Give(0, b); var wait = n / 48.0 - w.ElapsedMilliseconds; if (wait > 1) Thread.Sleep((int)wait); } }
+    static void Pretend() { var b = new float[960]; long n = 0; var w = System.Diagnostics.Stopwatch.StartNew(); while (running) { for (int i = 0; i < 960; i++, n++) b[i] = n % 14400 < 2400 && !Pulled ? (float)Math.Sin(n * .06) * .5f : 0; if (!Pulled) Alive = true; Raw.Give(0, b); var wait = n / 48.0 - w.ElapsedMilliseconds; if (wait > 1) Thread.Sleep((int)wait); } }
     public static async Task Stop() { await one.WaitAsync(); try { Close(); Engine.Do("voice", ("on", false)); } finally { one.Release(); } }
 
     /// <summary>Plays a file for both. False: Windows does not understand it.</summary>

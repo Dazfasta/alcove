@@ -1,5 +1,6 @@
 mod chat;
 mod face;
+mod hush;
 mod kit;
 mod motion;
 mod renew;

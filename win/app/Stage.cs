@@ -36,7 +36,7 @@ class Stage
         rest.Tick += (s, e) => { rest.Stop(); if (!quality.IsDropDownOpen) glass.Opacity = glassTop.Opacity = 0; }; tick.Tick += (s, e) => { var a = JsonDocument.Parse(Engine.Ask("shown")).RootElement; Fps = a[0].GetInt32(); Tall = a[1].GetInt32(); var shape = Tall > 0 ? a[2].GetInt32() / (double)Tall : 0; if (Math.Abs(shape - ratio) > .005) { ratio = shape; Fit(); } seconds++; tag.Text = Tall > 0 ? $"{win.NameOf(Watching)} · {Tall}p · {Fps} fps" : T(seconds > 12 ? "Nothing has arrived yet" : "Starting"); };
         MineRow = Row(8, Live(), mineText); var stop = Bare("\uE71A", T("Stop streaming"), StopMine, 30, 28); MineRow.Children.Add(stop); MineRow.Visibility = Visibility.Collapsed;
     }
-    static Border Live() => new() { Child = Text(T("LIVE"), 10.5, true, B(0xFFFFFFFF)), Background = Red, CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), VerticalAlignment = VerticalAlignment.Center };
+    internal static Border Live() => new() { Child = Text(T("LIVE"), 10.5, true, B(0xFFFFFFFF)), Background = Red, CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), VerticalAlignment = VerticalAlignment.Center };
     void Wake() { glass.Opacity = glassTop.Opacity = 1; rest.Stop(); rest.Start(); }
     void Size() { if (Watching == null) return; double k = panel.CompositionScaleX; Engine.Do("size", ("w", panel.ActualWidth * k), ("h", panel.ActualHeight * k), ("scale", k)); }
     void Sheet_() { var p = alcove_sheet(); if (p == IntPtr.Zero) return; try { panel.As<ISwapChainPanelNative>().SetSwapChain(p); } finally { Marshal.Release(p); } }
@@ -61,7 +61,7 @@ class Stage
     public void Draw()
     {
         // the bar offers the first stream; the others can be chosen beside their names
-        var o = Offer; var v = o != null && Watching == null ? Visibility.Visible : Visibility.Collapsed; if (bar.Visibility != v) { bar.Visibility = v; if (v == Visibility.Visible) Arrive(bar, -10); } if (o != null) barText.Text = T("{} is streaming", o.Name_); watch.Content = T(call.Inside ? "Watch" : "Join and watch"); MineRow.Visibility = Mine ? Visibility.Visible : Visibility.Collapsed; mineText.Text = viewers.Count == 0 ? T("Nobody is watching yet") : T("Watching: {}", string.Join(", ", viewers.Select(win.NameOf))); foreach (var m in win.Mates) m.Draw();
+        var o = Offer; var v = o != null && Watching == null ? Visibility.Visible : Visibility.Collapsed; if (bar.Visibility != v) { bar.Visibility = v; if (v == Visibility.Visible) Arrive(bar, -10); } if (o != null) barText.Text = T("{} is streaming", o.Name_); watch.Content = T(call.Inside ? "Watch" : "Join and watch"); MineRow.Visibility = Mine ? Visibility.Visible : Visibility.Collapsed; mineText.Text = viewers.Count == 0 ? T("No viewers yet") : T("Watching: {}", string.Join(", ", viewers.Select(win.NameOf))); foreach (var m in win.Mates) m.Draw();
         var on = win.Here.Where(m => m.Online).ToList(); call.CastLooks(Mine, Mine || on.Count == 0 || on.Any(m => m.Level is 0 or >= 3));
     }
     public void Away(Mate m) { m.Shows = false; if (Watching == m.Who) Look(null); Draw(); }
