@@ -36,7 +36,7 @@ fn way_in(pipe: &gst::Pipeline, who: &Public, kind: u8, volume: f64) -> Option<g
 }
 /// Takes one part out of a mix that goes on without it.
 fn gone(pipe: &gst::Pipeline, mix: &gst::Element, name: &str) { if let Some(b) = pipe.by_name(name) { if let Some(p) = b.static_pad("src") && let Some(q) = p.peer() { let _ = p.unlink(&q); mix.release_request_pad(&q); } let _ = pipe.remove(&b); over(&b) } }
-pub struct Sound { air: Air, call: RefCell<Option<Line>>, song: RefCell<Option<Line>>, muted: Arc<AtomicBool>, sew: [Arc<Mutex<Sew>>; 2], show: RefCell<Option<Shared>>, tell: Heard, pub mic: RefCell<String>, pub out: RefCell<String>, trial: RefCell<Option<Line>>, loud: Arc<Mutex<Loud>>, ways: Ways, pub clean: Cell<bool>, folder: PathBuf, rings: RefCell<Option<(gst::Pipeline, Option<gst::bus::BusWatchGuard>)>> }
+pub struct Sound { air: Air, call: RefCell<Option<Line>>, song: RefCell<Option<Line>>, muted: Arc<AtomicBool>, sew: [Arc<Mutex<Sew>>; 2], show: RefCell<Option<Shared>>, tell: Heard, pub mic: RefCell<String>, pub out: RefCell<String>, trial: RefCell<Option<Line>>, loud: Arc<Mutex<Loud>>, ways: Ways, pub clean: Cell<bool>, folder: PathBuf, ringing: RefCell<Option<gst::Element>>, rings: RefCell<Option<(gst::Pipeline, Option<gst::bus::BusWatchGuard>)>> }
 #[derive(Clone, Debug, PartialEq)]
 pub struct App { pub name: String, pub what: String, serial: String }
 #[derive(Clone, Debug)]
@@ -50,7 +50,7 @@ fn speaker(name: &str, device: &str) -> String { if fake() { "fakesink sync=true
 fn loud(db: f64) -> f64 { ((db + 52.0) / 36.0).clamp(0.0, 1.0) }
 
 impl Sound {
-    pub fn new(air: Air, folder: PathBuf, tell: impl Fn(Event) + 'static) -> Rc<Self> { let _ = std::fs::create_dir_all(&folder); Rc::new(Sound { air, call: RefCell::default(), song: RefCell::default(), muted: Default::default(), sew: std::array::from_fn(|_| Arc::new(Mutex::new(Sew { seq: 0, first: None, base: 0, last: Instant::now() }))), show: RefCell::default(), tell: Rc::new(tell), mic: RefCell::default(), out: RefCell::default(), trial: RefCell::default(), loud: Arc::new(Mutex::new(Loud { voices: HashMap::new(), music: 0.7, show: 1.0, deaf: false })), ways: Default::default(), clean: Cell::new(true), folder, rings: RefCell::default() }) }
+    pub fn new(air: Air, folder: PathBuf, tell: impl Fn(Event) + 'static) -> Rc<Self> { let _ = std::fs::create_dir_all(&folder); Rc::new(Sound { air, call: RefCell::default(), song: RefCell::default(), muted: Default::default(), sew: std::array::from_fn(|_| Arc::new(Mutex::new(Sew { seq: 0, first: None, base: 0, last: Instant::now() }))), show: RefCell::default(), tell: Rc::new(tell), mic: RefCell::default(), out: RefCell::default(), trial: RefCell::default(), loud: Arc::new(Mutex::new(Loud { voices: HashMap::new(), music: 0.7, show: 1.0, deaf: false })), ways: Default::default(), clean: Cell::new(true), folder, rings: RefCell::default(), ringing: RefCell::default() }) }
     fn line(&self, s: &str, music: bool) -> Result<Line, String> {
         gst::init().map_err(|e| e.to_string())?; let pipe = gst::parse::launch(s).map_err(|e| e.to_string())?.downcast::<gst::Pipeline>().map_err(|_| "no pipeline")?; let tell = self.tell.clone(); let file = music && s.starts_with("filesrc");
         let watch = pipe.bus().ok_or("no bus")?.add_watch_local(move |_, m| { match m.view() {
@@ -97,20 +97,13 @@ impl Sound {
         l.pipe.set_state(gst::State::Playing).map_err(|_| t("The microphone or the speakers cannot be opened").to_string())?; self.trial.replace(Some(l)); Ok(())
     }
     /// A small soft sound: two short tones, up when somebody comes, down when they go, one for a message.
-    pub fn blip(&self, notes: &[f64]) {
-        if gst::init().is_err() { return } let mut pcm: Vec<u8> = vec![]; for (i, f) in notes.iter().enumerate() { let long = if i + 1 == notes.len() { 0.22 } else { 0.085 }; for k in 0..(long * 48000.0) as usize { let x = k as f64 / 48000.0; let shape = (x / 0.006).min(1.0) * (-x * if long > 0.1 { 17.0 } else { 9.0 }).exp() * ((long - x) / 0.012).min(1.0); let v = (x * f * std::f64::consts::TAU).sin() + 0.18 * (x * f * 2.0 * std::f64::consts::TAU).sin(); pcm.extend_from_slice(&((v * shape * 3600.0) as i16).to_le_bytes()); } }
-        self.once(pcm, 900)
-    }
-    fn once(&self, pcm: Vec<u8>, long: u64) {
-        let s = format!("appsrc name=in format=time caps=audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved ! audioconvert ! audioresample ! {}", speaker("Alcove", &chosen(&self.out.borrow(), "Audio/Sink"))); let Ok(p) = gst::parse::launch(&s) else { return }; let Some(a) = p.downcast_ref::<gst::Pipeline>().and_then(|p| p.by_name("in")).and_downcast::<gst_app::AppSrc>() else { return };
-        let _ = p.set_state(gst::State::Playing); let _ = a.push_buffer(gst::Buffer::from_mut_slice(pcm)); let _ = a.end_of_stream(); glib::timeout_add_local_once(std::time::Duration::from_millis(long), move || { let _ = p.set_state(gst::State::Null); });
-    }
-
-    /// Soft tones: when each begins, and how high it is. `fade`: how fast they die away.
-    pub fn chime(&self, notes: &[(f64, f64)], fade: f64, loud: f64) {
-        if gst::init().is_err() { return } let long = notes.iter().map(|n| n.0).fold(0.0, f64::max) + 5.0 / fade; let mut v = vec![0f64; (long * 48000.0) as usize];
-        for (at, f) in notes { for (k, y) in v.iter_mut().skip((at * 48000.0) as usize).enumerate() { let x = k as f64 / 48000.0; let w = x * f * std::f64::consts::TAU; *y += (w.sin() + 0.28 * (w * 2.0).sin() * (-x * 9.0).exp() + 0.12 * (w * 4.0).sin() * (-x * 22.0).exp()) * (x / 0.005).min(1.0) * (-x * fade).exp() } }
-        let n = v.len(); let pcm: Vec<u8> = v.iter().enumerate().flat_map(|(k, y)| (((y * loud * ((n - k) as f64 / 960.0).min(1.0)).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect(); self.once(pcm, (long * 1000.0) as u64 + 500)
+    /// One of Alcove's own sounds. They are made by tools/tones.py.
+    pub fn tone(&self, name: &str) {
+        let (b, long): (&'static [u8], u64) = match name { "join" => (include_bytes!("../data/tones/join.ogg"), 1700), "leave" => (include_bytes!("../data/tones/leave.ogg"), 1600), "came" => (include_bytes!("../data/tones/came.ogg"), 1300), "went" => (include_bytes!("../data/tones/went.ogg"), 1300), "live" => (include_bytes!("../data/tones/live.ogg"), 2100), "unlive" => (include_bytes!("../data/tones/unlive.ogg"), 1600), "calling" => (include_bytes!("../data/tones/calling.ogg"), 1700), "ring" => (include_bytes!("../data/tones/ring.ogg"), 3200), _ => (include_bytes!("../data/tones/message.ogg"), 950) };
+        if gst::init().is_err() { return } let s = format!("appsrc name=in format=bytes ! oggdemux ! vorbisdec ! audioconvert ! audioresample ! {}", speaker("Alcove", &chosen(&self.out.borrow(), "Audio/Sink"))); let Ok(p) = gst::parse::launch(&s) else { return }; let Some(a) = p.downcast_ref::<gst::Pipeline>().and_then(|p| p.by_name("in")).and_downcast::<gst_app::AppSrc>() else { return };
+        let _ = p.set_state(gst::State::Playing); let _ = a.push_buffer(gst::Buffer::from_slice(b)); let _ = a.end_of_stream(); 
+        #[cfg(feature = "film")] { let (q, n) = (p.downgrade(), name.to_string()); glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || if let Some(p) = q.upgrade() { eprintln!("tone {n} {}", p.query_position::<gst::ClockTime>().map_or(0, |x| x.mseconds())) }); }
+        if name == "ring" { if let Some(o) = self.ringing.replace(Some(p.clone())) { let _ = o.set_state(gst::State::Null); } } glib::timeout_add_local_once(std::time::Duration::from_millis(long + 500), move || { let _ = p.set_state(gst::State::Null); });
     }
     /// Somebody rings: your own sound, over and over, or Alcove's. The place of the last one that was started.
     pub fn ring(&self, own: Option<&std::path::Path>) -> bool {
@@ -121,7 +114,7 @@ impl Sound {
     }
     /// For tests.
     #[cfg(feature = "film")] pub fn ring_plays(&self) -> bool { self.rings.borrow().as_ref().is_some_and(|(p, _)| p.query_position::<gst::ClockTime>().is_some_and(|x| x.mseconds() > 0)) }
-    pub fn ring_off(&self) { if let Some((p, _w)) = self.rings.take() { let _ = p.set_state(gst::State::Null); } }
+    pub fn ring_off(&self) { if let Some(p) = self.ringing.take() { let _ = p.set_state(gst::State::Null); } if let Some((p, _w)) = self.rings.take() { let _ = p.set_state(gst::State::Null); } }
 
     /// Plays something for both. A file is heard here too; an app is already heard here.
     pub fn play(&self, p: &Play) -> Result<(), String> {

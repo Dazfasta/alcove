@@ -1,5 +1,5 @@
 //! The friend's stream above the chat, and the sheet where you choose how to stream yourself.
-use crate::{sheets::{combo, dialog}, face::Face, kit::*, motion::{Motion, Pose}, screen::{Caster, Viewer}, sound, words::t};
+use crate::{sheets::{combo, dialog}, face::Face, kit::*, motion::{Motion, Pose}, screen::{Caster, Peek, Viewer}, sound, words::t};
 use adw::prelude::*;
 use alcove_core::{film::Film, keys::Public};
 use gtk::glib;
@@ -11,7 +11,7 @@ pub const HEIGHTS: [u32; 4] = [9999, 1440, 1080, 720]; const RATES: [u32; 2] = [
 pub struct Stage {
     pub all: Motion, frame: gtk::Overlay, pub pic: gtk::Picture, pub tag: gtk::Label, glass: Vec<gtk::Widget>, pub mic: gtk::Button, pub volume: gtk::Scale, pub quality: gtk::DropDown, pub full: gtk::Button, pub shut: gtk::Button, pub my_face: Face, pub faces: gtk::Box,
     pub bar: adw::Banner, pub viewer: Rc<Viewer>, pub watching: Cell<Option<Public>>, pub wide: Cell<bool>, /// Whose stream the bar offers.
-    pub offer: Cell<Option<Public>>, pub caster: RefCell<Option<Rc<Caster>>>, pub watched: Cell<u32>, pub viewers: RefCell<Vec<Public>>, pub closed: RefCell<Option<gtk::gio::SignalSubscription>>, awake: Cell<u32>, pub fps: Cell<u32>, pub turn: Cell<u32>, idle: Cell<u32>,
+    pub offer: Cell<Option<Public>>, pub caster: RefCell<Option<Rc<Caster>>>, pub peek: RefCell<Option<Peek>>, pub watched: Cell<u32>, pub viewers: RefCell<Vec<Public>>, pub closed: RefCell<Option<gtk::gio::SignalSubscription>>, awake: Cell<u32>, pub fps: Cell<u32>, pub turn: Cell<u32>, idle: Cell<u32>,
     pub sheet: adw::Dialog, pub go: gtk::Button, heights: adw::ComboRow, rates: adw::ComboRow, sounds: adw::ComboRow, names: RefCell<Vec<String>>, keep: std::path::PathBuf, pub sound: RefCell<Option<Option<String>>>,
 }
 impl Stage {
@@ -28,7 +28,7 @@ impl Stage {
         let old: Vec<u32> = std::fs::read_to_string(&keep).unwrap_or_default().split_whitespace().filter_map(|x| x.parse().ok()).collect(); let at = |i: usize, n: u32| old.get(i).copied().unwrap_or(0).min(n - 1); let list = gtk::ListBox::new(); list.set_selection_mode(gtk::SelectionMode::None); list.add_css_class("boxed-list"); c.append(&list);
         let heights = combo(t("Quality"), "", &[t("As it is"), "1440p", "1080p", "720p"]); heights.set_subtitle(t("Higher is sharper, and needs faster internet")); heights.set_selected(at(0, 4)); let rates = combo(t("Movement"), "", &["60 fps", "30 fps"]); rates.set_subtitle(t("60 for games, 30 is enough for text")); rates.set_selected(at(1, 2)); let sounds = combo(t("Sound"), "", &[]); sounds.set_subtitle(t("The voices of the others are never sent back")); for r in [&heights, &rates, &sounds] { list.append(r) }
         let go = gtk::Button::with_label(t("Choose what to show")); go.add_css_class("suggested-action"); go.add_css_class("pill"); go.set_halign(gtk::Align::Center); c.append(&go); let sheet = dialog(t("Stream"), 480, &c);
-        let s = Stage { all, frame: frame.clone(), pic, tag: tag.clone(), glass: vec![tag.upcast(), faces.clone().upcast(), glass.upcast()], mic, volume, quality, full, shut, my_face, faces, bar, viewer: Viewer::new(film), watching: Cell::new(None), wide: Cell::new(false), offer: Cell::new(None), caster: RefCell::default(), watched: Cell::new(0), viewers: RefCell::default(), closed: RefCell::default(), awake: Cell::new(0), fps: Cell::new(0), turn: Cell::new(0), idle: Cell::new(0), sheet, go, heights, rates, sounds, names: RefCell::default(), keep, sound: RefCell::default() }; s.fill_sounds(old.get(2) == Some(&1)); s
+        let s = Stage { all, frame: frame.clone(), pic, tag: tag.clone(), glass: vec![tag.upcast(), faces.clone().upcast(), glass.upcast()], mic, volume, quality, full, shut, my_face, faces, bar, viewer: Viewer::new(film), watching: Cell::new(None), wide: Cell::new(false), offer: Cell::new(None), caster: RefCell::default(), peek: RefCell::default(), watched: Cell::new(0), viewers: RefCell::default(), closed: RefCell::default(), awake: Cell::new(0), fps: Cell::new(0), turn: Cell::new(0), idle: Cell::new(0), sheet, go, heights, rates, sounds, names: RefCell::default(), keep, sound: RefCell::default() }; s.fill_sounds(old.get(2) == Some(&1)); s
     }
     /// The sheet lists what can be heard right now.
     pub fn fill_sounds(&self, none: bool) { let mut n: Vec<String> = sound::apps().into_iter().map(|a| a.name).collect(); n.sort(); n.dedup(); let mut v = vec![t("Everything I hear").to_string(), t("No sound").to_string()]; v.extend(n.iter().cloned()); let v: Vec<&str> = v.iter().map(|s| s.as_str()).collect(); self.sounds.set_model(Some(&gtk::StringList::new(&v))); self.sounds.set_selected(none as u32); self.names.replace(n); }

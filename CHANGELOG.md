@@ -5,6 +5,8 @@
 - **Ring your friends.** The phone at the top rings everybody who is not in the lounge yet. They see who it is, and answer or decline. The ringtone is Alcove's own, a sound of yours, or none: Settings → Sound. Those who ring and those who are rung both need 0.0.2
 - **Six languages**: English, Swedish, German, Spanish, French and Arabic. Alcove follows your computer, or choose one under Settings → General (on Windows: Settings → Alcove). The translations are not checked by native speakers yet, so tell us if something sounds wrong
 - **LIVE beside your own name** while you stream, and small sounds when a stream begins and ends
+- **New sounds** all through the app: soft wood and glass, in stereo, all from the same few notes. You hear when you go into the lounge and when you hang up, when a friend does, when a stream begins and ends, when somebody writes, and when somebody rings
+- **See your own stream**: a small picture of what the others see, beside the buttons of the call, from the moment you go live
 - **A line at the top when nobody can hear you**: your microphone is off, or nothing at all comes from it. One press turns it on, or lets you choose another
 - **Updates inside the app**, on Linux and Windows. Alcove tells you when there is a new version, and one press fetches it, puts it in place and opens it again.
   Only a file signed with Alcove's own key is accepted. It asks GitHub twice a day, and you can turn that off

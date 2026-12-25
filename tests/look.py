@@ -23,6 +23,6 @@ def click(x, y):
 def write(s):
     for k in [ord(c) for c in s] + [0xff0d]:
         for b in (True, False): send("NotifyKeyboardKeysym", "(ub)", (k, b)); wait(.012)
-B = os.path.abspath(os.environ.get("APP", "target/release/alcove")); p = subprocess.Popen([B], env={"ALCOVE_LANG": "en", **os.environ, "ALCOVE_HOME": O + "/home", "XDG_CACHE_HOME": O + "/cache"}, stderr=open(O + "/err", "w")); wait(3); pic(0)
+B = os.path.abspath(os.environ.get("APP", "target/release/alcove")); p = subprocess.Popen([B], env={"ALCOVE_LANG": "en", "ALCOVE_FAKE": "1", **os.environ, "ALCOVE_HOME": O + "/home", "XDG_CACHE_HOME": O + "/cache"}, stderr=open(O + "/err", "w")); wait(3); pic(0)
 for i, a in enumerate(sys.argv[2:], 1): wait(float(a[1:])) if a[0] == "w" else write(a[1:]) if a[0] == "=" else click(*map(float, a.split(","))); pic(i)
 p.terminate()

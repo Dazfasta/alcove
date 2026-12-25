@@ -19,7 +19,7 @@ class Ring
         win = w; call = c; Button = Bare("\uE717", T("Ring"), Press_); name.HorizontalAlignment = HorizontalAlignment.Center; seat.HorizontalAlignment = HorizontalAlignment.Center;
         Button Make(string s, string glyph, uint back, Action f) { var b = new Button { Content = Row(9, Icon(glyph, 15, B(0xFFFFFFFF)), Text(T(s), 14, true, B(0xFFFFFFFF))), MinWidth = 128, Height = 40, CornerRadius = new CornerRadius(20), Background = B(back) }; foreach (var k in new[] { "ButtonBackgroundPointerOver", "ButtonBackgroundPressed" }) b.Resources[k] = B(back - 0x22000000); b.Click += (s, e) => f(); return b; }
         yes = Make("Answer", "\uE717", 0xFF1E8E5A, Answer); var l = Text(T("is ringing you"), 14, false, Kit.Quiet); l.HorizontalAlignment = HorizontalAlignment.Center; var card = new Border { Child = Col(6, seat, name.Pad(0, 14), l, Row(12, Make("Decline", "\uE778", 0xFFC4394B, Decline), yes).Pad(0, 20)), Padding = new Thickness(34, 30, 34, 28), CornerRadius = new CornerRadius(12), Background = B(0xFF23263A), BorderBrush = B(0x22FFFFFF), BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MinWidth = 340 };
-        All.Children.Add(card); t.Tick += (s, e) => { n += 3; if (from != null) { if (n >= Long + 8) Missed(); return; } if (to.Count == 0) { t.Stop(); return; } if (n >= Long) { Ends(true); Say("Nobody answered"); return; } Sound.Tone("ring"); };
+        All.Children.Add(card); t.Tick += (s, e) => { n += 3; if (from != null) { if (n >= Long + 8) Missed(); return; } if (to.Count == 0) { t.Stop(); return; } if (n >= Long) { Ends(true); Say("Nobody answered"); return; } Sound.Tone("calling"); };
     }
     void Clock() { n = 0; t.Stop(); t.Start(); }
     List<Mate> Can => win.Here.Where(m => m.Online && !m.Inside && m.Level >= 5).ToList();
@@ -33,7 +33,7 @@ class Ring
     }
     public async void Press_()
     {
-        if (to.Count > 0) { Ends(true); return; } if (Can.Count == 0 || !call.Inside && !await call.JoinNow()) return; var v = Can; if (v.Count == 0) return; said = null; foreach (var m in v) { Engine.Do("ring", ("who", m.Who), ("on", true)); to.Add(m.Who); } Clock(); call.Draw(); Sound.Tone("ring");
+        if (to.Count > 0) { Ends(true); return; } if (Can.Count == 0 || !call.Inside && !await call.JoinNow()) return; var v = Can; if (v.Count == 0) return; said = null; foreach (var m in v) { Engine.Do("ring", ("who", m.Who), ("on", true)); to.Add(m.Who); } Clock(); call.Draw(); Sound.Tone("calling");
     }
     public void Ends(bool tell) { if (to.Count == 0) return; if (tell) foreach (var w in to) Engine.Do("ring", ("who", w), ("on", false)); to.Clear(); call.Draw(); }
     /// <summary>They came, or they cannot: one less to ring.</summary>

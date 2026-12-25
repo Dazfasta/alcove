@@ -8,21 +8,22 @@ struct V { float4 p : SV_Position; float2 u : TEXCOORD0; };
 V vs(uint i : SV_VertexID) { V o; o.u = float2((i << 1) & 2, i & 2); o.p = float4(o.u * float2(2, -2) + float2(-1, 1), 0, 1); return o; }
 float y(V v) : SV_Target { return dot(a.Sample(s, v.u * k.xy).rgb, float3(0.1826, 0.6142, 0.0620)) + 0.0627; }
 float2 uv(V v) : SV_Target { float3 c = a.Sample(s, v.u * k.xy).rgb; return float2(dot(c, float3(-0.1006, -0.3386, 0.4392)), dot(c, float3(0.4392, -0.3989, -0.0403))) + 0.502; }
+float4 small(V v) : SV_Target { float2 u = v.u * k.xy, d = float2(ddx(u.x), ddy(u.y)) * 0.25; return float4((a.Sample(s, u + d).rgb + a.Sample(s, u - d).rgb + a.Sample(s, u + float2(d.x, -d.y)).rgb + a.Sample(s, u + float2(-d.x, d.y)).rgb) / 4, 1); }
 float4 rgb(V v) : SV_Target { float l = 1.1644 * (a.Sample(s, v.u * k.xy).r - 0.0627); float2 m = b.Sample(s, v.u * k.xy).rg - 0.502;
   if (k.z > 0.5) return float4(saturate(float3(l + 1.5960 * m.y, l - 0.3918 * m.x - 0.8130 * m.y, l + 2.0172 * m.x)), 1);
   return float4(saturate(float3(l + 1.7927 * m.y, l - 0.2132 * m.x - 0.5329 * m.y, l + 2.1124 * m.x)), 1); }
 "#;
 fn compile(what: PCSTR, kind: PCSTR) -> Result<Vec<u8>> { let mut o = None; unsafe { D3DCompile(CODE.as_ptr() as _, CODE.len(), None, None, None, what, kind, 0, 0, &mut o, None)? } let o = o.expect("code"); Ok(unsafe { std::slice::from_raw_parts(o.GetBufferPointer() as *const u8, o.GetBufferSize()) }.to_vec()) }
 
-pub struct Card { pub dev: ID3D11Device, pub ctx: ID3D11DeviceContext, vs: ID3D11VertexShader, y: ID3D11PixelShader, uv: ID3D11PixelShader, rgb: ID3D11PixelShader, sam: ID3D11SamplerState, con: ID3D11Buffer }
+pub struct Card { pub dev: ID3D11Device, pub ctx: ID3D11DeviceContext, vs: ID3D11VertexShader, y: ID3D11PixelShader, uv: ID3D11PixelShader, rgb: ID3D11PixelShader, small: ID3D11PixelShader, sam: ID3D11SamplerState, con: ID3D11Buffer }
 impl Card {
     pub fn new() -> Result<Self> { unsafe {
         let mut r = None; for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] { let (mut d, mut c) = (None, None); if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1]), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c)).is_ok() && let (Some(d), Some(c)) = (d, c) { r = Some((d, c)); break } }
         let (dev, ctx) = r.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?; if let Ok(m) = ctx.cast::<ID3D11Multithread>() { let _ = m.SetMultithreadProtected(true); }
-        let mut vs = None; dev.CreateVertexShader(&compile(s!("vs"), s!("vs_4_0"))?, None, Some(&mut vs))?; let ps = |n| -> Result<ID3D11PixelShader> { let mut p = None; dev.CreatePixelShader(&compile(n, s!("ps_4_0"))?, None, Some(&mut p))?; Ok(p.expect("a program")) }; let (y, uv, rgb) = (ps(s!("y"))?, ps(s!("uv"))?, ps(s!("rgb"))?);
+        let mut vs = None; dev.CreateVertexShader(&compile(s!("vs"), s!("vs_4_0"))?, None, Some(&mut vs))?; let ps = |n| -> Result<ID3D11PixelShader> { let mut p = None; dev.CreatePixelShader(&compile(n, s!("ps_4_0"))?, None, Some(&mut p))?; Ok(p.expect("a program")) }; let (y, uv, rgb, small) = (ps(s!("y"))?, ps(s!("uv"))?, ps(s!("rgb"))?, ps(s!("small"))?);
         let mut sam = None; dev.CreateSamplerState(&D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP, AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, ..Default::default() }, Some(&mut sam))?;
         let mut con = None; dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: 16, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut con))?;
-        Ok(Card { dev, ctx, vs: vs.unwrap(), y, uv, rgb, sam: sam.unwrap(), con: con.unwrap() })
+        Ok(Card { dev, ctx, vs: vs.unwrap(), y, uv, rgb, small, sam: sam.unwrap(), con: con.unwrap() })
     } }
     pub fn picture(&self, w: u32, h: u32, f: DXGI_FORMAT, bind: i32, read: bool) -> Result<ID3D11Texture2D> { let mut t = None; unsafe { self.dev.CreateTexture2D(&D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: f, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: if read { D3D11_USAGE_STAGING } else { D3D11_USAGE_DEFAULT }, BindFlags: bind as u32, CPUAccessFlags: if read { D3D11_CPU_ACCESS_READ.0 as u32 } else { 0 }, MiscFlags: 0 }, None, Some(&mut t))? } Ok(t.expect("a picture")) }
     pub fn look(&self, t: &ID3D11Texture2D) -> Result<ID3D11ShaderResourceView> { let mut v = None; unsafe { self.dev.CreateShaderResourceView(t, None, Some(&mut v))? } Ok(v.expect("a view")) }
@@ -42,6 +43,17 @@ impl Shrink {
     pub fn run(&self, c: &Card, from: &ID3D11ShaderResourceView, part: (f32, f32)) -> Result<Vec<u8>> {
         let (k, f) = ([part.0, part.1, 0.0, 0.0], [Some(from.clone())]); c.draw(&self.ty, whole(self.w, self.h), &c.y, &f, k); c.draw(&self.tuv, whole(self.w / 2, self.h / 2), &c.uv, &f, k); let mut o = Vec::with_capacity((self.w * self.h * 3 / 2) as usize);
         for (t, rows) in [(&self.y, self.h), (&self.uv, self.h / 2)] { unsafe { c.ctx.CopyResource(&t[1], &t[0]); let mut m = D3D11_MAPPED_SUBRESOURCE::default(); c.ctx.Map(&t[1], 0, D3D11_MAP_READ, 0, Some(&mut m))?; for r in 0..rows { o.extend_from_slice(std::slice::from_raw_parts((m.pData as *const u8).add((r * m.RowPitch) as usize), self.w as usize)) } c.ctx.Unmap(&t[1], 0) } } Ok(o)
+    }
+}
+
+/// A small picture in ordinary memory, for myself.
+pub struct Small { w: u32, h: u32, p: [ID3D11Texture2D; 2], to: ID3D11RenderTargetView }
+impl Small {
+    pub fn new(c: &Card, w: u32, h: u32) -> Result<Self> { let p = [c.picture(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET.0, false)?, c.picture(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 0, true)?]; let to = c.target(&p[0])?; Ok(Small { w, h, p, to }) }
+    pub fn size(&self) -> (u32, u32) { (self.w, self.h) }
+    pub fn run(&self, c: &Card, from: &ID3D11ShaderResourceView, part: (f32, f32)) -> Result<Vec<u8>> {
+        c.draw(&self.to, whole(self.w, self.h), &c.small, &[Some(from.clone())], [part.0, part.1, 0.0, 0.0]); let mut o = Vec::with_capacity((self.w * self.h * 4) as usize);
+        unsafe { c.ctx.CopyResource(&self.p[1], &self.p[0]); let mut m = D3D11_MAPPED_SUBRESOURCE::default(); c.ctx.Map(&self.p[1], 0, D3D11_MAP_READ, 0, Some(&mut m))?; for r in 0..self.h { o.extend_from_slice(std::slice::from_raw_parts((m.pData as *const u8).add((r * m.RowPitch) as usize), self.w as usize * 4)) } c.ctx.Unmap(&self.p[1], 0) } Ok(o)
     }
 }
 

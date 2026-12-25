@@ -135,11 +135,12 @@ public sealed partial class Main : Window
             case "came": { bool fresh = Of(S(e, "who")) == null; var m = Read(e.GetProperty("person")); Whole(); call.Draw(); if (fresh) Note(T("{} let {} in").ReplaceFirst("{}", NameOf(S(e, "by"))).ReplaceFirst("{}", m.Name_)); break; }
             case "used": waiting = null; code = ""; Whole(); break;
             case "full": waiting = null; Whole(); if (sheet != null && pages != null) MeetPage("full"); else Wrong("The room is full. There is room for eight."); break;
-            case "changed": { var m = e.GetProperty("msg"); var x = m.ValueKind == JsonValueKind.Object ? Msg.Read(m) : null; int? r = chat.Changed(S(e, "what"), S(e, "id"), S(e, "emoji"), x); if (r is int i) news[i].Opacity = 1; if (S(e, "what") == "new" && x is { Mine: false }) { chat.Writing(x.Who, false); if (!active) { Notify(x.Who, "New message"); call.Blip("message"); } } break; }
+            case "changed": { var m = e.GetProperty("msg"); var x = m.ValueKind == JsonValueKind.Object ? Msg.Read(m) : null; int? r = chat.Changed(S(e, "what"), S(e, "id"), S(e, "emoji"), x); if (r is int i) news[i].Opacity = 1; if (S(e, "what") == "new" && x is { Mine: false }) { chat.Writing(x.Who, false); if (!active) { Notify(x.Who, "New message"); call.Tone("message"); } } break; }
             case "delivered": chat.Delivered(e.GetProperty("n").GetInt64()); break;
             case "typing": chat.Writing(S(e, "who"), e.GetProperty("on").GetBoolean()); break;
             case "seen": seen = S(e, "text"); if (seenText != null) seenText.Text = seen ?? "–"; break;
             case "file": chat.File_(S(e, "hash"), data ?? Array.Empty<byte>()); break;
+            case "peek": call.Show.Peek(e.GetProperty("w").GetInt32(), e.GetProperty("h").GetInt32(), data); break;
             case "toobig": chat.TooBig(); break;
             default: call.Hear(S(e, "is"), e); break;
         }

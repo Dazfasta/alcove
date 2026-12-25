@@ -35,6 +35,7 @@ overlay.wait > .msg { opacity: .5; }
 .field textview, .field textview text { background: none; }
 
 .stream { background-color: black; border-radius: 12px; margin: 6px 18px; } .stream.full { border-radius: 0; margin: 0; }
+.peek { background-color: black; border-radius: 9px; margin-top: 8px; }
 .over { opacity: 0; transition: opacity 250ms ease; } .over.seen { opacity: 1; }
 .over.osd { border-radius: 99px; padding: 6px; } .over.osd.tag { padding: 6px 14px; font-weight: 700; }
 .over.osd dropdown > button { background: none; box-shadow: none; }

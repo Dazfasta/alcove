@@ -109,6 +109,28 @@ impl Caster {
         pipe.call_async(|p| { let _ = p.set_state(gst::State::Playing); }); Ok(((Run { pipe, _watch: watch, door, far: true }, bad), made))
     }
 }
+/// What I stream, small, for myself: ten pictures a second beside the buttons of the call. It has a door of its own, so the stream does not notice it,
+/// and if it does not work out there is simply no picture.
+pub struct Peek { _run: Run }
+impl Caster {
+    pub async fn peek(self: &Rc<Self>, show: impl Fn(&gdk::Texture) + 'static) -> Option<Peek> {
+        gst::init().ok()?; let door = self.picked.door().await.ok()?; let fd = door.as_ref().map_or(String::new(), |d| format!("fd={} ", d.as_raw_fd()));
+        let s = format!("pipewiresrc name=src {fd}path={} do-timestamp=true keepalive-time=500 ! video/x-raw ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! videocrop name=crop ! videoconvertscale ! capsfilter name=size caps=video/x-raw,format=RGBx,width=480,height=270,pixel-aspect-ratio=1/1 ! appsink name=out sync=false max-buffers=1 drop=true", self.picked.node);
+        let pipe = gst::parse::launch(&s).ok()?.downcast::<gst::Pipeline>().ok()?; let (src, crop, size) = (pipe.by_name("src")?, pipe.by_name("crop")?.downgrade(), pipe.by_name("size")?.downgrade()); let state = Mutex::new(((0i32, 0i32), (0i32, 0i32, 0i32, 0i32), None::<Instant>));
+        let fit = move |w: i32, h: i32| if let Some(s) = size.upgrade() && w > 0 && h > 0 { let k = (480.0 / w as f64).min(270.0 / h as f64); let e = |v: i32| ((v as f64 * k / 2.0).round() as i32 * 2).max(16); s.set_property("caps", gst::Caps::builder("video/x-raw").field("format", "RGBx").field("width", e(w)).field("height", e(h)).field("pixel-aspect-ratio", gst::Fraction::new(1, 1)).build()) };
+        src.static_pad("src")?.add_probe(gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM, move |_, i| { let mut st = state.lock().unwrap(); match &i.data {
+            Some(gst::PadProbeData::Event(e)) => if let gst::EventView::Caps(c) = e.view() && let Some(s) = c.caps().structure(0) && let (Ok(w), Ok(h)) = (s.get::<i32>("width"), s.get::<i32>("height")) { st.0 = (w, h); st.1 = (0, 0, w, h); if let Some(c) = crop.upgrade() { for k in ["left", "top", "right", "bottom"] { c.set_property(k, 0) } } fit(w, h) },
+            Some(gst::PadProbeData::Buffer(b)) => {
+                if st.2.is_some_and(|t| t.elapsed() < Duration::from_millis(95)) { return gst::PadProbeReturn::Drop } st.2 = Some(Instant::now());
+                if let Some(m) = b.iter_meta::<gst_video::VideoCropMeta>().next() { let r = m.rect(); let r = (r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32); let (w, h) = st.0; if r != st.1 && r.2 >= 16 && r.3 >= 16 && r.0 + r.2 <= w && r.1 + r.3 <= h { st.1 = r; fit(r.2, r.3); if let Some(c) = crop.upgrade() { c.set_property("left", r.0); c.set_property("top", r.1); c.set_property("right", w - r.0 - r.2); c.set_property("bottom", h - r.1 - r.3) } } }
+            } _ => {} } gst::PadProbeReturn::Ok });
+        let (tx, rx) = async_channel::bounded::<gdk::Texture>(1); pipe.by_name("out")?.downcast::<gst_app::AppSink>().ok()?.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |s| {
+            let x = s.pull_sample().map_err(|_| gst::FlowError::Eos)?; let c = x.caps().and_then(|c| c.structure(0)).ok_or(gst::FlowError::Error)?; let (w, h) = (c.get::<i32>("width").unwrap_or(0), c.get::<i32>("height").unwrap_or(0)); let m = x.buffer().ok_or(gst::FlowError::Error)?.map_readable().map_err(|_| gst::FlowError::Error)?;
+            if w > 0 && h > 0 && m.len() >= (w * h * 4) as usize { let _ = tx.try_send(gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8x8, &glib::Bytes::from(m.as_slice()), w as usize * 4).upcast()); } Ok(gst::FlowSuccess::Ok) }).build());
+        glib::spawn_future_local(async move { while let Ok(t) = rx.recv().await { show(&t) } });
+        let watch = pipe.bus()?.add_watch_local(|_, m| { if let gst::MessageView::Error(e) = m.view() { eprintln!("alcove: my own picture: {}", e.error()) } glib::ControlFlow::Continue }).ok()?; pipe.call_async(|p| { let _ = p.set_state(gst::State::Playing); }); Some(Peek { _run: Run { pipe, _watch: watch, door, far: true } })
+    }
+}
 impl Drop for Caster { fn drop(&mut self) { self.stop() } }
 
 /// When the screen itself goes away (logging out), GTK ends the app from the main thread. The thread that draws streams does not wait for that:

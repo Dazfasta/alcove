@@ -29,6 +29,7 @@
   <ItemGroup>
     <Content Include="alcove_engine.dll" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\sounds\*.wav" Link="sounds\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\data\sounds')" />
+    <Content Include="tones\*.wav" CopyToOutputDirectory="PreserveNewest" Condition="Exists('tones')" />
     <Content Include="sounds\*.wav" CopyToOutputDirectory="PreserveNewest" Condition="Exists('sounds')" />
     <Content Include="alcove.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

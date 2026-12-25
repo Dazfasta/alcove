@@ -89,31 +89,18 @@ static class Sound
     public static void Volume(string which, double v) { Engine.Do("volume", ("which", which), ("v", v)); }
     public static List<(string Id, string Name)> Devices(bool mic) => Task.Run(async () => (await DeviceInformation.FindAllAsync(mic ? DeviceClass.AudioCapture : DeviceClass.AudioRender)).Select(d => (d.Id, d.Name)).ToList()).Result;
 
-    // ---------------- the small sounds: two short tones, up when somebody comes, down when they go
-    [DllImport("winmm")] static extern bool PlaySoundW(IntPtr p, IntPtr h, int f); static IntPtr last;
+    // ---------------- Alcove's own small sounds, made by tools/tones.py
+    [DllImport("winmm", CharSet = CharSet.Unicode)] static extern bool PlaySoundW(string p, IntPtr h, int f);
     /// <summary>Somebody rings: your own sound, over and over, or Alcove's. False: your own cannot be played.</summary>
     static Windows.Media.Playback.MediaPlayer own; static bool rings;
     public static void Ring(string file, Action wrong)
     {
-        RingOff(); if (string.IsNullOrEmpty(file) || !File.Exists(file)) { rings = true; Play_(Chime(new[] { (0.0, 587.33), (.15, 739.99), (.3, 880.0), (.45, 1174.66), (.9, 880.0), (1.05, 1174.66) }, 4.5, .17, 2.6), 0x8); return; }
+        RingOff(); if (string.IsNullOrEmpty(file) || !File.Exists(file)) { rings = true; Play_("ring", 0x8); return; }
         var p = own = new Windows.Media.Playback.MediaPlayer { IsLoopingEnabled = true, Volume = .7, AudioCategory = Windows.Media.Playback.MediaPlayerAudioCategory.Alerts }; p.CommandManager.IsEnabled = false; p.MediaFailed += (s, e) => { if (p == own) wrong(); }; p.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(file)); p.Play();
     }
     public static bool OwnPlays => own?.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
-    public static void RingOff() { var p = own; own = null; p?.Dispose(); if (rings) { rings = false; PlaySoundW(IntPtr.Zero, IntPtr.Zero, 0); } }
-    public static void Tone(string which) { if (!rings) Play_(which switch { "live" => Chime(new[] { (0.0, 523.25), (.09, 784.0), (.18, 1046.5) }, 7, .09, 0), "unlive" => Chime(new[] { (0.0, 784.0), (.1, 523.25) }, 8, .07, 0), _ => Chime(new[] { (0.0, 440.0), (0.0, 554.0) }, 5, .05, 0) }, 0); }
-    static List<short> Chime((double At, double F)[] notes, double fade, double loud, double at_least)
-    {
-        int n = (int)(Math.Max(at_least, notes.Max(x => x.At) + 5 / fade) * 48000); var v = new double[n]; foreach (var (at, f) in notes) for (int k = (int)(at * 48000); k < n; k++) { double x = k / 48000.0 - at, w = x * f * Math.Tau; v[k] += (Math.Sin(w) + .28 * Math.Sin(w * 2) * Math.Exp(-x * 9) + .12 * Math.Sin(w * 4) * Math.Exp(-x * 22)) * Math.Clamp(x / .005, 0, 1) * Math.Exp(-x * fade); }
-        return v.Select((y, k) => (short)(Math.Clamp(y * loud * Math.Min(1, (n - k) / 960.0), -1, 1) * 32767)).ToList();
-    }
-    public static void Blip(string which)
-    {
-        if (rings) return; double[] notes = which switch { "join" => new[] { 523.0, 784 }, "leave" => new[] { 659.0, 440 }, "come" => new[] { 587.0, 880 }, "go" => new[] { 587.0, 392 }, _ => new[] { 740.0 } }; var pcm = new List<short>();
-        for (int i = 0; i < notes.Length; i++) { double lng = i == notes.Length - 1 ? .22 : .085; for (int k = 0; k < lng * 48000; k++) { double x = k / 48000.0, sh = Math.Min(1, x / .006) * Math.Exp(-x * (lng > .1 ? 17 : 9)) * Math.Min(1, (lng - x) / .012); pcm.Add((short)((Math.Sin(x * notes[i] * Math.Tau) + .18 * Math.Sin(x * notes[i] * 2 * Math.Tau)) * sh * 3600)); } }
-        Play_(pcm, 0);
-    }
-    static void Play_(List<short> pcm, int more)
-    {
-        using var m = new MemoryStream(); using var w = new BinaryWriter(m); int n = pcm.Count * 2; w.Write("RIFF"u8); w.Write(36 + n); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(48000); w.Write(96000); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(n); foreach (var s in pcm) w.Write(s); var b = m.ToArray(); PlaySoundW(IntPtr.Zero, IntPtr.Zero, 0); if (last != IntPtr.Zero) Marshal.FreeHGlobal(last); last = Marshal.AllocHGlobal(b.Length); Marshal.Copy(b, 0, last, b.Length); PlaySoundW(last, IntPtr.Zero, 0x4 | 0x1 | 0x2 | more);
-    }
+    public static void RingOff() { var p = own; own = null; p?.Dispose(); if (rings) { rings = false; PlaySoundW(null, IntPtr.Zero, 0); } }
+    public static bool Tone(string which) => !rings && Play_(which, 0);
+    /// <summary>From a file, in the background, and silent if it is not there.</summary>
+    static bool Play_(string which, int more) => PlaySoundW(Path.Combine(AppContext.BaseDirectory, "tones", which + ".wav"), IntPtr.Zero, 0x20000 | 0x1 | 0x2 | more);
 }

@@ -1,10 +1,11 @@
 //! Streaming a screen or a window from Windows, and watching one. Nothing is made or sent until the friend watches.
-use crate::{card::{Card, Sheet, Shrink}, pack::{self, Packer, Unpacker}, tell};
+use crate::{card::{Card, Sheet, Shrink, Small}, pack::{self, Packer, Unpacker}, tell};
 use alcove_core::{film::{Film, Shot}, keys::Public}; use serde_json::json;
 use std::{ffi::c_void, sync::{Mutex, atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, mpsc}, time::{Duration, Instant}};
 use windows::{Foundation::TypedEventHandler, Graphics::{Capture::*, DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat}, SizeInt32}, Win32::{Foundation::POINT, Graphics::{Direct3D11::*, Dxgi::{Common::*, IDXGIDevice}, Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint}}, System::WinRT::{Direct3D11::*, Graphics::Capture::IGraphicsCaptureItemInterop}}, core::{Interface, Result, factory}};
 
 struct Mine { item: GraphicsCaptureItem, height: u32, fps: u32, go: Option<mpsc::Sender<()>> }
+static PEEK: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
 static MINE: Mutex<Option<Mine>> = Mutex::new(None); static LAST: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None); static WHOLE: AtomicBool = AtomicBool::new(false);
 pub static FILM: Mutex<Option<Film>> = Mutex::new(None);
 fn film() -> Option<Film> { FILM.lock().unwrap().clone() }
@@ -16,9 +17,9 @@ fn rate(h: u32, fps: u32) -> u32 { ((h as f64 * h as f64 * 16.0 / 9.0 * fps as f
 /// `item` is a GraphicsCaptureItem, or null.
 pub unsafe fn show(item: *mut c_void, height: u32, fps: u32) -> bool {
     hide(); let item = if item.is_null() { let g = || -> Result<GraphicsCaptureItem> { unsafe { factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)) } }; g().ok() } else { unsafe { windows::core::IUnknown::from_raw_borrowed(&item) }.and_then(|u| u.cast().ok()) }; let Some(item) = item else { return false };
-    let _ = item.Closed(&TypedEventHandler::new(|_, _| { tell(json!({ "is": "showclosed" }), &[]); Ok(()) })); *MINE.lock().unwrap() = Some(Mine { item, height: height.clamp(240, 9999), fps: fps.clamp(5, 60), go: None }); true
+    let _ = item.Closed(&TypedEventHandler::new(|_, _| { tell(json!({ "is": "showclosed" }), &[]); Ok(()) })); let (tx, rx) = mpsc::channel(); *PEEK.lock().unwrap() = Some(tx); let i2 = item.clone(); let _ = std::thread::Builder::new().name("peek".into()).spawn(move || { let _ = peek(i2, &rx); }); *MINE.lock().unwrap() = Some(Mine { item, height: height.clamp(240, 9999), fps: fps.clamp(5, 60), go: None }); true
 }
-pub fn hide() { rest(); *MINE.lock().unwrap() = None }
+pub fn hide() { PEEK.lock().unwrap().take(); rest(); *MINE.lock().unwrap() = None }
 /// The friend looks away.
 pub fn rest() { if let Some(m) = &mut *MINE.lock().unwrap() { m.go = None } if let Some(f) = film() { f.clear() } }
 pub fn whole() { WHOLE.store(true, Relaxed) }
@@ -31,6 +32,21 @@ pub fn go(most: u32) {
 fn gone(rx: &mpsc::Receiver<()>) -> bool { matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) }
 struct Eye { pool: Direct3D11CaptureFramePool, ses: GraphicsCaptureSession }
 impl Drop for Eye { fn drop(&mut self) { let _ = self.ses.Close(); let _ = self.pool.Close(); } }
+
+/// What I stream, small, for myself: ten pictures a second, by a way of its own. If it does not work out there is simply no picture.
+fn peek(item: GraphicsCaptureItem, stop: &mpsc::Receiver<()>) -> Result<()> {
+    pack::start(); let c = Card::new()?; let rt: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&c.dev.cast::<IDXGIDevice>()?)? }.cast()?; let mut size = item.Size()?; let f = DirectXPixelFormat::B8G8R8A8UIntNormalized; let mut small: Option<Small> = None; let mut pic: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)> = None;
+    let open = |size| -> Result<Eye> { let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&rt, f, 2, size)?; let ses = pool.CreateCaptureSession(&item)?; let _ = ses.SetIsBorderRequired(false); let eye = Eye { pool, ses }; eye.ses.StartCapture()?; Ok(eye) }; let mut eye = open(size)?; let mut opened = Instant::now();
+    loop {
+        match stop.recv_timeout(Duration::from_millis(100)) { Err(mpsc::RecvTimeoutError::Timeout) => {} _ => return Ok(()) }
+        let mut new = None; while let Ok(x) = eye.pool.TryGetNextFrame() { new = Some(x) } let Some(x) = new else { if pic.is_none() && opened.elapsed() > Duration::from_millis(900) { eye = open(size)?; opened = Instant::now() } continue };
+        let z = x.ContentSize()?; let t: ID3D11Texture2D = unsafe { x.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()? }; let mut d = D3D11_TEXTURE2D_DESC::default(); unsafe { t.GetDesc(&mut d) }
+        if pic.as_ref().is_none_or(|p| (p.2, p.3) != (d.Width, d.Height)) { let p = c.picture(d.Width, d.Height, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE.0, false)?; let v = c.look(&p)?; pic = Some((p, v, d.Width, d.Height)) } let p = pic.as_ref().expect("made"); unsafe { c.ctx.CopyResource(&p.0, &t) } let _ = x.Close();
+        let (zw, zh) = ((z.Width.max(2) as u32).min(d.Width), (z.Height.max(2) as u32).min(d.Height)); if (z.Width, z.Height) != (size.Width, size.Height) && z.Width > 1 && z.Height > 1 { size = SizeInt32 { Width: z.Width, Height: z.Height }; eye.pool.Recreate(&rt, f, 2, size)? }
+        let k = (480.0 / zw as f64).min(270.0 / zh as f64); let e = |v: u32| ((v as f64 * k).round() as u32).max(8); let (w, h) = (e(zw), e(zh)); if small.as_ref().map(|s| s.size()) != Some((w, h)) { small = Some(Small::new(&c, w, h)?) }
+        let b = small.as_ref().expect("made").run(&c, &p.1, (zw as f32 / d.Width as f32, zh as f32 / d.Height as f32))?; if !gone(stop) { tell(json!({ "is": "peek", "w": w, "h": h }), &b) }
+    }
+}
 
 fn cast(item: GraphicsCaptureItem, most: u32, fps: u32, film: Film, stop: &mpsc::Receiver<()>) -> Result<()> {
     let c = Card::new()?; let rt: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&c.dev.cast::<IDXGIDevice>()?)? }.cast()?; let mut size = item.Size()?; let f = DirectXPixelFormat::B8G8R8A8UIntNormalized;

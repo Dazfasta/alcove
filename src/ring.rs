@@ -31,7 +31,7 @@ impl Alcove {
         glib::timeout_add_seconds_local(3, move || { let Some(w) = x.upgrade().filter(|w| w.ring.turn.get() == turn && !w.ring.out.borrow().is_empty()) else { return glib::ControlFlow::Break }; n.set(n.get() + 3); if n.get() >= LONG { w.ring_ends(true); w.say_short(t("Nobody answered")); return glib::ControlFlow::Break } w.ring_tone(); glib::ControlFlow::Continue });
     }
     /// What the one who rings hears meanwhile.
-    fn ring_tone(&self) { self.chime(&[(0.0, 440.0), (0.0, 554.0)], 5.0, 0.05) }
+    fn ring_tone(&self) { self.call.sound.tone("calling") }
     pub fn ring_ends(self: &Rc<Self>, tell: bool) { let v = self.ring.out.take(); if v.is_empty() { return } if tell { for w in v { let _ = self.tell.send(Do::Ring(w, false)); } } self.draw_call() }
     /// They came, they went, or they cannot: one less to ring.
     pub fn ring_less(self: &Rc<Self>, w: &Public) -> bool { let was = { let mut v = self.ring.out.borrow_mut(); let n = v.len(); v.retain(|x| x != w); n != v.len() }; if was { self.draw_call() } was }
