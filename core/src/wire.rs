@@ -63,6 +63,8 @@ impl Wire {
 pub(crate) fn routes() -> Vec<std::net::IpAddr> { ["8.8.8.8:9", "[2001:4860:4860::8888]:9"].iter().filter_map(|far| { let s = UdpSocket::bind(if far.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).ok()?; s.connect(far).ok()?; let ip = s.local_addr().ok()?.ip(); (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip) }).collect() }
 #[cfg(windows)] fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::windows::io::AsSocket; s.as_socket().try_clone_to_owned().ok().map(UdpSocket::from) }
 #[cfg(unix)] fn again(s: &tokio::net::UdpSocket) -> Option<UdpSocket> { use std::os::fd::AsFd; s.as_fd().try_clone_to_owned().ok().map(UdpSocket::from) }
+/// Knocks that come close together are handed over as one by Linux, `one` bytes each.
+fn knock(marks: &[Mark], b: &[u8], one: usize) -> bool { one.min(b.len()) == 17 && b[0] == 0 && b.chunks(17).any(|k| marks.iter().any(|m| k == m)) }
 /// `2:ip6:` and six bytes: "this is how I see you".
 fn how_they_see_us(b: &[u8]) -> Option<SocketAddr> { let i = b.windows(6).position(|w| w == b"2:ip6:")? + 6; let v: [u8; 6] = b.get(i..i + 6)?.try_into().ok()?; let ip = Ipv4Addr::new(v[0], v[1], v[2], v[3]); let p = u16::from_be_bytes([v[4], v[5]]); (p != 0 && !ip.is_unspecified()).then(|| SocketAddr::new(ip.into(), p)) }
 
@@ -72,7 +74,7 @@ impl AsyncUdpSocket for Wire {
     fn poll_recv(&self, cx: &mut Context, bufs: &mut [IoSliceMut<'_>], meta: &mut [RecvMeta]) -> Poll<io::Result<usize>> {
         *self.waker.lock().unwrap() = Some(cx.waker().clone()); let mut r = self.inner.poll_recv(cx, bufs, meta); if r.is_pending() && let Some((_, s)) = &*self.door.lock().unwrap() { r = s.poll_recv(cx, bufs, meta) }
         if let Poll::Ready(Ok(n)) = &r {
-            { let marks = self.marks.lock().unwrap(); for (b, m) in bufs.iter().zip(meta.iter_mut()).take(*n) { if m.len == 17 && b[0] == 0 && marks.iter().any(|x| b[..17] == *x) { let _ = self.knocked.send(plain(m.addr)); m.len = 0 } } }
+            { let marks = self.marks.lock().unwrap(); for (b, m) in bufs.iter().zip(meta.iter_mut()).take(*n) { if knock(&marks, &b[..m.len], m.stride) { let _ = self.knocked.send(plain(m.addr)); m.len = 0 } } }
             let asked = self.asked.lock().unwrap();
             if !asked.is_empty() { for (b, m) in bufs.iter().zip(meta.iter_mut()).take(*n) { if b[..m.len].starts_with(b"d") && asked.contains(&plain(m.addr)) { if let Some(a) = how_they_see_us(&b[..m.len]) { let _ = self.heard.send(a); } m.len = 0; } } }
         }
@@ -87,6 +89,16 @@ impl AsyncUdpSocket for Wire {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn hears_knocks_that_come_together() {
+        let (a, b) = (mark(&[1; 32]), mark(&[2; 32])); let three = [a, a, a].concat(); assert!(knock(&[b, a], &a, 17)); assert!(knock(&[a], &three, 17)); assert!(!knock(&[b], &three, 17)); assert!(!knock(&[a], &three, 51)); assert!(!knock(&[a], &[], 17)); assert!(!knock(&[a], &a[..9], 17));
+    }
+    /// The same through a real socket: three small packets in one go, the way a network card hands them over.
+    #[cfg(target_os = "linux")] #[tokio::test] async fn hears_knocks_through_the_socket() {
+        let w = Wire::open(0).unwrap(); let m = mark(&[7; 32]); w.expect(vec![m]); let from = UdpSocket::bind("127.0.0.1:0").unwrap(); let to = SocketAddr::from(([127, 0, 0, 1], w.port())); let s = quinn::udp::UdpSocketState::new((&from).into()).unwrap(); let all = [m, m, m].concat();
+        s.send((&from).into(), &Transmit { destination: to, ecn: None, contents: &all, segment_size: Some(17), src_ip: None }).unwrap();
+        let w2 = w.clone(); let ear = tokio::spawn(async move { std::future::poll_fn(|cx| { let mut b = vec![0u8; 4096]; let mut v = [IoSliceMut::new(&mut b)]; let mut meta = [RecvMeta::default()]; let _ = w2.poll_recv(cx, &mut v, &mut meta); Poll::<()>::Pending }).await });
+        let who = tokio::time::timeout(Duration::from_secs(3), async { w.knocks.lock().await.recv().await }).await; ear.abort(); assert_eq!(who.expect("heard"), Some(from.local_addr().unwrap()));
+    }
     #[test] fn reads_our_address_from_an_answer() {
         let mut b = b"d2:ip6:".to_vec(); b.extend([198, 51, 100, 7, 0x1f, 0x90]); b.extend(b"1:rd2:id20:aaaaaaaaaaaaaaaaaaaae1:t2:al1:y1:re"); assert_eq!(how_they_see_us(&b), Some("198.51.100.7:8080".parse().unwrap()));
         assert_eq!(how_they_see_us(b"d1:rd2:id20:aaaaaaaaaaaaaaaaaaaae1:y1:re"), None); assert_eq!(how_they_see_us(b"d2:ip6:abc"), None); assert_eq!(how_they_see_us(b""), None);

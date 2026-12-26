@@ -38,7 +38,7 @@ impl Alcove {
 
     pub fn rung(self: &Rc<Self>, w: Public, on: bool) {
         if !on { if self.ring.from.get() == Some(w) { return self.missed() } if self.ring_less(&w) { self.say_short(&t1("{} cannot talk right now", &self.name_of(&w))) } return }
-        if self.inside() || self.ring.from.get().is_some() { return } let Some((n, c)) = self.looks_of(&w) else { return }; self.ring.from.set(Some(w)); self.ring.name.set_text(&n); self.ring.face.name(&n); self.ring.face.tint(c); self.lift(&self.ring.sheet, true); self.ring_sound(true);
+        if self.inside() || self.ring.from.get().is_some() { return } let Some((n, c)) = self.looks_of(&w) else { return }; self.ring.from.set(Some(w)); self.ring.name.set_text(&n); self.ring.face.name(&n); self.ring.face.tint(c); self.ring.face.whose(Some(w)); self.lift(&self.ring.sheet, true); self.ring_sound(true);
         let g = gio::Notification::new(&n); g.set_body(Some(t("is ringing you"))); g.set_priority(gio::NotificationPriority::Urgent); g.add_button(t("Answer"), "app.answer"); g.add_button(t("Decline"), "app.decline"); self.note(Some(&g));
         let turn = self.ring.turn.get() + 1; self.ring.turn.set(turn); let x = Rc::downgrade(self); glib::timeout_add_local_once(Duration::from_secs(LONG as u64 + 8), move || if let Some(w) = x.upgrade().filter(|w| w.ring.turn.get() == turn && w.ring.from.get().is_some()) { w.missed() });
     }

@@ -129,6 +129,8 @@ Nobody to ring right now	لا أحد للاتصال به الآن
 Ringing {}	جارٍ الاتصال بـ {}
 Unmute	إلغاء الكتم
 Turn off all sound	إيقاف كل الأصوات
+Turn the sound on	تشغيل الصوت
+All sound is off	كل الأصوات متوقفة
 Soundboard	لوحة الأصوات
 Listen together	استمعوا معًا
 Stop	إيقاف
@@ -191,6 +193,13 @@ Rose	وردي
 Amber	كهرماني
 Violet	بنفسجي
 Channels	القنوات
+Mute for me	كتم الصوت لدي
+Direct messages	الرسائل المباشرة
+Send a private message	إرسال رسالة خاصة
+They need the newest Alcove for this	يحتاج الطرف الآخر إلى أحدث إصدار من Alcove
+Only between the two of you	بينكما فقط
+Message {}	اكتب إلى {}
+Only the two of you see this. Nobody else in the room gets it.	أنتما فقط من يرى هذا. لا يصل إلى أي شخص آخر في الغرفة.
 Yesterday	أمس
 Looking	جارٍ البحث
 Looking (is the internet on?)	جارٍ البحث (هل الإنترنت يعمل؟)
@@ -214,6 +223,12 @@ Encrypted, but the key lies in a file, as there is no keyring here	مشفّر، 
 Peer-to-peer chat, voice and streaming	دردشة وصوت وبث من جهاز إلى جهاز
 No server, no account, no ads, no previews. Only you and your friends can read what you write.	لا خادم، لا حساب، لا إعلانات، لا معاينات. أنت وأصدقاؤك فقط يمكنكم قراءة ما تكتبونه.
 Your name	اسمك
+Your picture	صورتك
+What the others see beside your name	ما يراه الآخرون بجانب اسمك
+Choose a picture	اختر صورة
+That picture cannot be opened	لا يمكن فتح هذه الصورة
+Choose	اختيار
+Pictures	صور
 What the others see	ما يراه الآخرون
 Your address	عنوانك
 This is what everybody in the room can see. Turn on a VPN first if you want to hide it	هذا ما يراه كل من في الغرفة. شغّل VPN أولًا إذا أردت إخفاءه
@@ -269,3 +284,16 @@ Playing now	يلعب الآن
 Stream this game	ابث هذه اللعبة
 Stream {}	ابث {}
 Playing {}	يلعب {}
+How the microphone works	طريقة عمل الميكروفون
+Always open	مفتوح دائمًا
+Push to talk	اضغط للتحدث
+Mute key	مفتاح كتم الصوت
+Turns the microphone off and on, also from inside a game	يوقف الميكروفون ويشغّله، حتى من داخل اللعبة
+Keys	المفاتيح
+Not chosen yet	لم يُختر بعد
+Your desktop cannot listen for keys	سطح مكتبك لا يستطيع الاستماع للمفاتيح
+Press a key or a mouse button	اضغط على مفتاح أو زر في الفأرة
+Mouse button {}	زر الفأرة {}
+With push to talk you are only heard while you hold the key	مع «اضغط للتحدث» لا يسمعك أحد إلا أثناء الضغط على المفتاح
+Donate	تبرّع
+Alcove is free. A gift helps it grow.	Alcove مجاني. تبرّعك يساعده على النمو.

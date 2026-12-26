@@ -129,6 +129,8 @@ Nobody to ring right now	Personne à appeler pour le moment
 Ringing {}	Appel de {}
 Unmute	Réactiver le micro
 Turn off all sound	Couper tout le son
+Turn the sound on	Remettre le son
+All sound is off	Tout le son est coupé
 Soundboard	Table de sons
 Listen together	Écouter ensemble
 Stop	Arrêter
@@ -191,6 +193,13 @@ Rose	Rose
 Amber	Ambre
 Violet	Violet
 Channels	Canaux
+Mute for me	Muet pour moi
+Direct messages	Messages privés
+Send a private message	Envoyer un message privé
+They need the newest Alcove for this	L'autre personne doit avoir la dernière version d'Alcove
+Only between the two of you	Seulement entre vous deux
+Message {}	Écrire à {}
+Only the two of you see this. Nobody else in the room gets it.	Vous seuls voyez ceci. Personne d'autre dans le salon ne le reçoit.
 Yesterday	Hier
 Looking	Recherche
 Looking (is the internet on?)	Recherche (internet est-il actif ?)
@@ -214,6 +223,12 @@ Encrypted, but the key lies in a file, as there is no keyring here	Chiffré, mai
 Peer-to-peer chat, voice and streaming	Chat, voix et streaming de pair à pair
 No server, no account, no ads, no previews. Only you and your friends can read what you write.	Pas de serveur, pas de compte, pas de pub, pas d’aperçus. Toi et tes amis êtes les seuls à pouvoir lire ce que vous écrivez.
 Your name	Ton nom
+Your picture	Ton image
+What the others see beside your name	Ce que les autres voient à côté de ton nom
+Choose a picture	Choisir une image
+That picture cannot be opened	Impossible d'ouvrir cette image
+Choose	Choisir
+Pictures	Images
 What the others see	Ce que voient les autres
 Your address	Ton adresse
 This is what everybody in the room can see. Turn on a VPN first if you want to hide it	Tout le monde dans la salle peut la voir. Active d’abord un VPN si tu veux la cacher
@@ -269,3 +284,16 @@ Playing now	En jeu
 Stream this game	Diffuser ce jeu
 Stream {}	Diffuser {}
 Playing {}	Joue à {}
+How the microphone works	Fonctionnement du micro
+Always open	Toujours ouvert
+Push to talk	Appuyer pour parler
+Mute key	Touche pour couper le micro
+Turns the microphone off and on, also from inside a game	Coupe et rallume le micro, aussi depuis un jeu
+Keys	Touches
+Not chosen yet	Pas encore choisie
+Your desktop cannot listen for keys	Votre bureau ne peut pas écouter les touches
+Press a key or a mouse button	Appuyez sur une touche ou un bouton de souris
+Mouse button {}	Bouton {} de la souris
+With push to talk you are only heard while you hold the key	Avec appuyer pour parler, on ne vous entend que tant que la touche est tenue
+Donate	Faire un don
+Alcove is free. A gift helps it grow.	Alcove est gratuit. Un don l’aide à grandir.

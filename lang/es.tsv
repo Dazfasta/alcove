@@ -129,6 +129,8 @@ Nobody to ring right now	Nadie a quien llamar ahora
 Ringing {}	Llamando a {}
 Unmute	Activar el micrófono
 Turn off all sound	Apagar todo el sonido
+Turn the sound on	Encender el sonido
+All sound is off	Todo el sonido está apagado
 Soundboard	Panel de sonidos
 Listen together	Escuchar juntos
 Stop	Parar
@@ -191,6 +193,13 @@ Rose	Rosa
 Amber	Ámbar
 Violet	Violeta
 Channels	Canales
+Mute for me	Silenciar para mí
+Direct messages	Mensajes directos
+Send a private message	Enviar un mensaje privado
+They need the newest Alcove for this	La otra persona necesita la última versión de Alcove
+Only between the two of you	Solo entre ustedes dos
+Message {}	Escribe a {}
+Only the two of you see this. Nobody else in the room gets it.	Solo ustedes dos ven esto. Nadie más en la sala lo recibe.
 Yesterday	Ayer
 Looking	Buscando
 Looking (is the internet on?)	Buscando (¿hay internet?)
@@ -214,6 +223,12 @@ Encrypted, but the key lies in a file, as there is no keyring here	Cifrado, pero
 Peer-to-peer chat, voice and streaming	Chat, voz y streaming de persona a persona
 No server, no account, no ads, no previews. Only you and your friends can read what you write.	Sin servidor, sin cuenta, sin anuncios, sin vistas previas. Solo tú y tus amigos podéis leer lo que escribís.
 Your name	Tu nombre
+Your picture	Tu imagen
+What the others see beside your name	Lo que ven los demás junto a tu nombre
+Choose a picture	Elegir una imagen
+That picture cannot be opened	No se puede abrir esa imagen
+Choose	Elegir
+Pictures	Imágenes
 What the others see	Lo que ven los demás
 Your address	Tu dirección
 This is what everybody in the room can see. Turn on a VPN first if you want to hide it	Esto lo pueden ver todos en la sala. Activa antes una VPN si quieres ocultarlo
@@ -269,3 +284,16 @@ Playing now	Jugando ahora
 Stream this game	Transmitir este juego
 Stream {}	Transmitir {}
 Playing {}	Jugando a {}
+How the microphone works	Cómo funciona el micrófono
+Always open	Siempre abierto
+Push to talk	Pulsar para hablar
+Mute key	Tecla para silenciar
+Turns the microphone off and on, also from inside a game	Apaga y enciende el micrófono, también desde un juego
+Keys	Teclas
+Not chosen yet	Aún sin elegir
+Your desktop cannot listen for keys	Tu escritorio no puede escuchar teclas
+Press a key or a mouse button	Pulsa una tecla o un botón del ratón
+Mouse button {}	Botón {} del ratón
+With push to talk you are only heard while you hold the key	Con pulsar para hablar solo se te oye mientras mantienes la tecla
+Donate	Donar
+Alcove is free. A gift helps it grow.	Alcove es gratis. Un regalo le ayuda a crecer.

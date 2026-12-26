@@ -5,7 +5,7 @@ from duo import *
 def mutter():
     up = os.getppid(); return next(int(p) for p in os.listdir("/proc") if p.isdigit() and open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1] == str(up) and open(f"/proc/{p}/comm").read().startswith("mutter"))
 if __name__ == "__main__":
-    pat = subprocess.Popen(["dbus-run-session", "--", "sh", R + "/hidden.sh", "/usr/bin/python3", "-I", R + "/tests/pattern.py", "50"], env={**os.environ, "NAME": f"pattern-{os.getpid()}", "SCREEN": "2560x1440"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); node = pat.stdout.readline().strip()
+    pat, node = screen(50)
     try:
         meet("en")
         if not STILL: do("b", "size 1400 900"); do("a", "show " + node); until("b", "live", lambda x: x == "true", "streaming", 6); do("b", "watch"); until("b", "fps", lambda x: int(x.split()[0]) > 50, "the picture moves", 15); print("   ", do("a", "way"), "|", do("b", "way"))

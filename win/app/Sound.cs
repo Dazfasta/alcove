@@ -43,20 +43,25 @@ static class Sound
     /// <summary>Whether anything has come from the microphone since this was last set to false.</summary>
     public static volatile bool Alive; /* for tests */ public static volatile bool Pulled;
 
-    static async Task<bool> Open(string mic, string @out, bool clean, Action<AudioDeviceInputNode> join)
+    static async Task<bool> Open(string mic, string @out, bool clean, Action<AudioDeviceInputNode> join, bool listen = false)
     {
-        var s = new AudioGraphSettings(AudioRenderCategory.Communications) { EncodingProperties = Pcm(2), QuantumSizeSelectionMode = QuantumSizeSelectionMode.LowestLatency, PrimaryRenderDevice = await Find(@out) }; var g = await AudioGraph.CreateAsync(s); if (g.Status != AudioGraphCreationStatus.Success) return false; graph = g.Graph;
+        var s = new AudioGraphSettings(AudioRenderCategory.Communications) { EncodingProperties = Pcm(2), /* a few milliseconds at a time. The shortest Windows can do is heard no sooner, but wakes the program 500 times a second, and crackles easily when a game takes all there is */ QuantumSizeSelectionMode = QuantumSizeSelectionMode.ClosestToDesired, DesiredSamplesPerQuantum = 480, PrimaryRenderDevice = await Find(@out) }; var g = await AudioGraph.CreateAsync(s); if (g.Status != AudioGraphCreationStatus.Success) return false; graph = g.Graph;
         var o = await graph.CreateDeviceOutputNodeAsync(); if (o.Status != AudioDeviceNodeCreationStatus.Success) { Close(); return false; } speakers = o.DeviceOutputNode; graph.UnrecoverableErrorOccurred += (x, e) => { if (x == graph) Broken?.Invoke(); };
-        if (Fake) { join(null); return true; } var c = clean ? MediaCategory.Communications : MediaCategory.Media; var d = await Find(mic); var i = d == null ? await graph.CreateDeviceInputNodeAsync(c, Pcm(1)) : await graph.CreateDeviceInputNodeAsync(c, Pcm(1), d); if (i.Status != AudioDeviceNodeCreationStatus.Success) { Close(); return false; } join(i.DeviceInputNode); return true;
+        if (Fake) { join(null); return true; } var c = clean ? MediaCategory.Communications : MediaCategory.Media; var d = await Find(mic); var i = d == null ? await graph.CreateDeviceInputNodeAsync(c, Pcm(1)) : await graph.CreateDeviceInputNodeAsync(c, Pcm(1), d); if (i.Status == AudioDeviceNodeCreationStatus.Success) { join(i.DeviceInputNode); return true; }
+        // no microphone that can be opened: in a call the others are still heard, and the line on top says that nobody hears you
+        if (!listen) { Close(); return false; } Without = true; join(null); return true;
     }
-    static void Close() { running = false; pretend?.Join(500); pretend = null; var g = graph; graph = null; song = null; songTap = tap = null; voices = null; speakers = null; try { g?.Stop(); g?.Dispose(); } catch { } }
+    /// <summary>In the call without a microphone. When Windows gets one, the sound is opened anew.</summary>
+    static volatile bool Without;
+    static Sound() => Windows.Media.Devices.MediaDevice.DefaultAudioCaptureDeviceChanged += (s, e) => { if (Without && graph != null && !string.IsNullOrEmpty(e.Id)) { Without = false; Broken?.Invoke(); } };
+    static void Close() { Without = false; running = false; pretend?.Join(500); pretend = null; var g = graph; graph = null; song = null; songTap = tap = null; voices = null; speakers = null; try { g?.Stop(); g?.Dispose(); } catch { } }
 
     /// <summary>Into the call. False: no microphone or no speakers.</summary>
     public static async Task<bool> Start(string mic, string @out, bool clean)
     {
         await one.WaitAsync(); try
         {
-            Close(); if (!Engine.Do("voice", ("on", true))) return false; bool ok = await Open(mic, @out, clean, m => { tap = graph.CreateFrameOutputNode(Pcm(1)); m?.AddOutgoingConnection(tap); }); if (!ok) { Engine.Do("voice", ("on", false)); return false; }
+            Close(); if (!Engine.Do("voice", ("on", true))) return false; bool ok = await Open(mic, @out, clean, m => { tap = graph.CreateFrameOutputNode(Pcm(1)); m?.AddOutgoingConnection(tap); }, true); if (!ok) { Engine.Do("voice", ("on", false)); return false; }
             voices = graph.CreateFrameInputNode(Pcm(2)); voices.AddOutgoingConnection(speakers); voices.QuantumStarted += (n, e) => { if (e.RequiredSamples <= 0) return; var f = new AudioFrame((uint)e.RequiredSamples * 8); With(f, true, (p, len) => Raw.Next(p, len / 4)); n.AddFrame(f); };
             var (t, g) = (tap, graph); graph.QuantumStarted += (x, e) => { if (x != graph) return; try { if (!Fake) Give(t, 0); if (songTap is AudioFrameOutputNode q) Give(q, 1); } catch { } }; running = true; graph.Start(); if (Fake) { pretend = new Thread(Pretend) { IsBackground = true }; pretend.Start(); } return true;
         }

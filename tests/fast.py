@@ -1,6 +1,6 @@
 """100 pictures a second all the way: a screen that moves at 144, streamed at 30, 60 and 100. Run like duo.py."""
 from duo import *
-meet("en"); pat = subprocess.Popen(["dbus-run-session", "--", "sh", R + "/hidden.sh", "/usr/bin/python3", "-I", R + "/tests/pattern.py", "120"], env={**os.environ, "NAME": f"pattern-{os.getpid()}", "SCREEN": "2560x1440@144", "FILMFPS": "144"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); node = pat.stdout.readline().strip()
+meet("en"); pat, node = screen(120, "2560x1440@144", FILMFPS="144")
 for r in "ab": do(r, "join")
 time.sleep(1.5)
 for want in (30, 60, 100):

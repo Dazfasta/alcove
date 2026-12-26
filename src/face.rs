@@ -3,10 +3,21 @@ use adw::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, subclass::prelude::*};
 use std::cell::{Cell, RefCell};
 
+/// Me, or one of the others.
+pub type Whose = Option<alcove_core::keys::Public>;
+thread_local! { static LOOKS: RefCell<std::collections::HashMap<Whose, gdk::Texture>> = RefCell::default(); }
+/// The picture of somebody has come, or is gone. Every face under `top` that is theirs is drawn again.
+pub fn looks(who: Whose, b: &[u8], top: &gtk::Widget) {
+    LOOKS.with_borrow_mut(|l| match alcove_core::node::is_look(b).then(|| gdk::Texture::from_bytes(&glib::Bytes::from(b)).ok()).flatten() { Some(t) => { l.insert(who, t); } None => { l.remove(&who); } });
+    fn down(w: &gtk::Widget, who: Whose) { if let Some(f) = w.downcast_ref::<Face>() && f.imp().who.get() == Some(who) { f.queue_draw() } let mut c = w.first_child(); while let Some(x) = c { down(&x, who); c = x.next_sibling() } }
+    down(top, who)
+}
+pub fn has_look(who: Whose) -> bool { LOOKS.with_borrow(|l| l.contains_key(&who)) }
+
 mod imp {
     use super::*;
     #[derive(Default)]
-    pub struct Face { pub size: Cell<i32>, pub letter: RefCell<String>, pub color: Cell<(u32, u32)>, pub level: Cell<f64>, pub want: Cell<f64>, pub tick: RefCell<Option<gtk::TickCallbackId>> }
+    pub struct Face { pub size: Cell<i32>, pub letter: RefCell<String>, pub color: Cell<(u32, u32)>, pub who: Cell<Option<Whose>>, pub level: Cell<f64>, pub want: Cell<f64>, pub tick: RefCell<Option<gtk::TickCallbackId>> }
     #[glib::object_subclass]
     impl ObjectSubclass for Face { const NAME: &'static str = "AlcoveFace"; type Type = super::Face; type ParentType = gtk::Widget; }
     impl ObjectImpl for Face {}
@@ -25,6 +36,7 @@ mod imp {
                 disc(n / 2.0 + 2.4 * (l * 2.5).min(1.0), &gdk::RGBA::new(0.29, 0.87, 0.5, (l * 3.0).min(1.0)));
             }
             let hue = |c: u32| gdk::RGBA::new((c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0, 1.0); let (top, low) = self.color.get(); let r = n / 2.0 - if l > 0.01 { 0.6 } else { 0.0 }; let b = graphene::Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
+            if let Some(t) = self.who.get().and_then(|w| LOOKS.with_borrow(|l| l.get(&w).cloned())) { s.push_rounded_clip(&gsk::RoundedRect::from_rect(b, r)); s.append_scaled_texture(&t, gsk::ScalingFilter::Trilinear, &b); s.pop(); return }
             s.push_rounded_clip(&gsk::RoundedRect::from_rect(b, r)); s.append_linear_gradient(&b, &graphene::Point::new(cx, cy - r), &graphene::Point::new(cx, cy + r), &[gsk::ColorStop::new(0.0, hue(top)), gsk::ColorStop::new(1.0, hue(low))]); s.pop();
             let t = o.create_pango_layout(Some(&self.letter.borrow()));
             let mut f = gtk::pango::FontDescription::new(); f.set_weight(gtk::pango::Weight::Bold); f.set_absolute_size((n * 0.44) as f64 * gtk::pango::SCALE as f64); t.set_font_description(Some(&f));
@@ -66,6 +78,9 @@ impl Face {
         i.size.set(size); i.color.set(color); i.letter.replace(name.chars().next().unwrap_or('?').to_uppercase().collect());
         f.set_valign(gtk::Align::Center); f.set_halign(gtk::Align::Center); f
     }
+    /// Whose face it is: their own picture is shown when they have one.
+    pub fn of(self, w: Whose) -> Self { self.whose(w); self }
+    pub fn whose(&self, w: Whose) { self.imp().who.set(Some(w)); self.queue_draw() }
     pub fn tint(&self, c: crate::kit::Color) { self.imp().color.set(c); self.queue_draw() }
     pub fn name(&self, n: &str) { self.imp().letter.replace(n.chars().next().unwrap_or('?').to_uppercase().collect()); self.queue_draw() }
     /// How loud the voice is, 0 to 1. The ring glides there, and nothing runs when it is quiet.

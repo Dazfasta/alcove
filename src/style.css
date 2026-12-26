@@ -39,3 +39,6 @@ overlay.wait > .msg { opacity: .5; }
 .over { opacity: 0; transition: opacity 250ms ease; } .over.seen { opacity: 1; }
 .over.osd { border-radius: 99px; padding: 6px; } .over.osd.tag { padding: 6px 14px; font-weight: 700; }
 .over.osd dropdown > button { background: none; box-shadow: none; }
+
+/* a line across: turned off */
+.cut { background-image: linear-gradient(to bottom left, transparent calc(50% - 1px), currentColor calc(50% - 1px), currentColor calc(50% + 1px), transparent calc(50% + 1px)); background-size: 16px 16px; background-position: center; background-repeat: no-repeat; }

@@ -26,6 +26,8 @@ static class Kit
     public static StackPanel Col(double gap, params UIElement[] c) { var p = new StackPanel { Spacing = gap }; foreach (var x in c) p.Children.Add(x); return p; }
     public static TextBlock Text(string s, double size = 14, bool strong = false, Brush b = null) { var t = new TextBlock { Text = s, FontSize = size, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }; if (strong) t.FontWeight = FontWeights.SemiBold; if (b != null) t.Foreground = b; return t; }
     public static FontIcon Icon(string g, double size = 16, Brush b = null) { var i = new FontIcon { Glyph = g, FontSize = size }; if (b != null) i.Foreground = b; return i; }
+    /// <summary>Crossed headphones: all sound is off.</summary>
+    public static Grid NoSound() { var g = new Grid { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed }; g.Children.Add(Icon("\uE7F6", 14, Red)); g.Children.Add(new Microsoft.UI.Xaml.Shapes.Line { X1 = 2, Y1 = 2, X2 = 14, Y2 = 14, Stroke = Red, StrokeThickness = 1.6 }); Tip(g, W.T("All sound is off")); return g; }
     public static Button Press(string glyph, string tip, Action f, double w = 40, double h = 34) { var b = new Button { Content = Icon(glyph), Width = w, Height = h, Padding = new Thickness(0) }; Tip(b, tip); b.Click += (s, e) => f(); return b; }
     public static Button Bare(string glyph, string tip, Action f, double w = 36, double h = 34) { var b = Press(glyph, tip, f, w, h); b.Style = Sty("SubtleButtonStyle"); b.Padding = new Thickness(0); return b; }
     public static Button Word(string s, Action f, bool main = false) { var b = new Button { Content = s, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 36 }; if (main) b.Style = Sty("AccentButtonStyle"); b.Click += (o, e) => f(); return b; }
@@ -59,11 +61,18 @@ static class Kit
 /// <summary>A round face with a letter, and a ring that follows the voice.</summary>
 class Face : Grid
 {
-    readonly TextBlock letter; readonly Microsoft.UI.Xaml.Shapes.Ellipse ring; double level;
+    readonly TextBlock letter; readonly Microsoft.UI.Xaml.Shapes.Ellipse ring, photo; double level; string who;
+    /// <summary>The pictures people chose for themselves; mine is under "me". Only faces that can be seen are told when one changes.</summary>
+    static readonly System.Collections.Generic.Dictionary<string, ImageSource> looks = new(); static readonly System.Collections.Generic.HashSet<Face> seen = new();
+    public static bool Has(string who) => looks.ContainsKey(who);
+    public static async void Look(string who, byte[] b) { var p = await Mate.Picture(b, 176); if (p == null) looks.Remove(who); else looks[who] = p; foreach (var f in new System.Collections.Generic.List<Face>(seen)) if (f.who == who) f.Wear(); }
+    void Wear() { bool has = who != null && looks.TryGetValue(who, out _); photo.Fill = has ? new ImageBrush { ImageSource = looks[who], Stretch = Stretch.UniformToFill } : null; photo.Visibility = has ? Visibility.Visible : Visibility.Collapsed; }
+    /// <summary>Whose face it is.</summary>
+    public string Who { set { who = value; Wear(); } }
     public Face(double size, Color c)
     {
         Width = Height = size; VerticalAlignment = VerticalAlignment.Center; ring = new() { Width = size + 7, Height = size + 7, Margin = new Thickness(-3.5), Stroke = Kit.Green, StrokeThickness = 2, Opacity = 0 }; Children.Add(ring);
-        Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Fill = new SolidColorBrush(c) }); letter = new TextBlock { FontSize = size * .42, FontWeight = FontWeights.Bold, Foreground = Kit.B(0xFF1B1D28), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; Children.Add(letter);
+        Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Fill = new SolidColorBrush(c) }); letter = new TextBlock { FontSize = size * .42, FontWeight = FontWeights.Bold, Foreground = Kit.B(0xFF1B1D28), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; Children.Add(letter); photo = new() { Visibility = Visibility.Collapsed, FlowDirection = FlowDirection.LeftToRight }; Children.Add(photo); Loaded += (s, e) => { seen.Add(this); Wear(); }; Unloaded += (s, e) => seen.Remove(this);
     }
     public string Name_ { set { letter.Text = string.IsNullOrEmpty(value) ? "?" : System.Globalization.StringInfo.GetNextTextElement(value).ToUpper(); } }
     public void Voice(double v) { v = Math.Clamp(v * 1.6, 0, 1); level = v > level ? v : level * .7 + v * .3; if (level < .04) level = 0; ring.Opacity = level; }

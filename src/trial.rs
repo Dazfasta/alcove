@@ -29,9 +29,9 @@ impl Alcove {
                 News::Friend(_) if !greeted => { greeted = true; say(500, t("Hi! I am a test friend. Write something to me.").into()) }
                 News::Changed(Change::New(id), Some(m)) if !m.mine => { after(450, Do::Like(id, "👍".into())); said += 1; match said {
                     1 => say(900, t("That is all there is to it. Hold the pointer over a message to answer, react, edit or delete it.").into()), 2 => say(900, t("Drag a picture here to send it. Only the two of us can see it.").into()), 3 => say(900, t1("Press {} to the left to talk. I come along.", t("Lounge"))), _ => {} } }
-                News::Call(_, c) => { after(600, Do::Call(CallState { inside: c.inside, muted: true, music: None })); if c.inside && !sat { sat = true; say(1200, t("Here you talk with your friends. The buttons at the bottom left are for the microphone, your screen, small sounds and music.").into()) } }
+                News::Call(_, c) => { after(600, Do::Call(CallState { inside: c.inside, muted: true, ..Default::default() })); if c.inside && !sat { sat = true; say(1200, t("Here you talk with your friends. The buttons at the bottom left are for the microphone, your screen, small sounds and music.").into()) } }
                 // it answers when it is rung, after a moment
-                News::Ring(_, true) => after(2500, Do::Call(CallState { inside: true, muted: true, music: None })),
+                News::Ring(_, true) => after(2500, Do::Call(CallState { inside: true, muted: true, ..Default::default() })),
                 _ => {}
             } }
         });

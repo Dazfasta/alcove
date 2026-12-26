@@ -1,9 +1,11 @@
 mod chat;
 mod face;
 mod games;
+mod hotkeys;
 mod hush;
 mod kit;
 mod peek;
+mod programs;
 mod motion;
 mod renew;
 mod ring;
@@ -22,6 +24,7 @@ use adw::prelude::*;
 /// `alcove --code NAME` opens with a code ready to send.
 /// ALCOVE_HOME: a folder of its own, so that two can run beside each other for tests. ALCOVE_BOOT: a pretend network.
 fn main() -> gtk::glib::ExitCode {
+    #[cfg(feature = "film")] if let Some(k) = std::env::var("ALCOVE_THIN").ok().and_then(|p| p.parse().ok()) { alcove_core::film::THIN.store(k, std::sync::atomic::Ordering::Relaxed) }
     #[cfg(feature = "film")] if let Some(p) = std::env::var("ALCOVE_LOSS").ok().and_then(|p| p.parse().ok()) { alcove_core::node::LOSE.store(p, std::sync::atomic::Ordering::Relaxed) }
     // a stream is unpacked with OpenGL; drawn with the same, the pictures never leave the graphics card
     if std::env::var_os("GSK_RENDERER").is_none() { unsafe { std::env::set_var("GSK_RENDERER", if gtk::minor_version() >= 18 { "gl" } else { "ngl" }) } }

@@ -1,6 +1,6 @@
 //! Packing and unpacking pictures with what Windows has: the graphics card's own packer where there is one, otherwise Windows'.
 use windows::{Win32::{Media::MediaFoundation::*, System::{Com::*, Variant::VARIANT}}, core::{GUID, Interface, Result}};
-use std::mem::ManuallyDrop;
+use alcove_core::film::burst; use std::mem::ManuallyDrop;
 
 fn two(a: u32, b: u32) -> u64 { (a as u64) << 32 | b as u64 }
 fn sample(d: &[u8], at: i64, long: i64) -> Result<IMFSample> { unsafe { let b = MFCreateMemoryBuffer(d.len() as u32)?; let mut p = std::ptr::null_mut(); b.Lock(&mut p, None, None)?; std::ptr::copy_nonoverlapping(d.as_ptr(), p, d.len()); b.Unlock()?; b.SetCurrentLength(d.len() as u32)?; let s = MFCreateSample()?; s.AddBuffer(&b)?; s.SetSampleTime(at)?; s.SetSampleDuration(long)?; Ok(s) } }
@@ -19,13 +19,14 @@ impl Packer {
     pub fn new(a: &IMFActivate, w: u32, h: u32, fps: u32, bits: u32) -> Result<Self> { unsafe {
         let mut n = [0u16; 128]; let mut l = 0; let _ = a.GetString(&MFT_FRIENDLY_NAME_Attribute, &mut n, Some(&mut l)); let t: IMFTransform = a.ActivateObject()?; let at = t.GetAttributes().ok(); let later = at.as_ref().is_some_and(|x| x.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) == 1); if let Some(x) = &at { if later { x.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)? } let _ = x.SetUINT32(&MF_LOW_LATENCY, 1); }
         let (mut i, mut o) = ([0], [0]); if t.GetStreamIDs(&mut i, &mut o).is_err() { i = [0]; o = [0] } let api = t.cast::<ICodecAPI>().ok(); let set = |g: &GUID, v: VARIANT| if let Some(a) = &api { let _ = a.SetValue(g, &v); };
-        set(&CODECAPI_AVEncCommonRateControlMode, (eAVEncCommonRateControlMode_CBR.0 as u32).into()); set(&CODECAPI_AVEncCommonMeanBitRate, bits.into()); set(&CODECAPI_AVLowLatencyMode, true.into()); set(&CODECAPI_AVEncMPVDefaultBPictureCount, 0u32.into()); set(&CODECAPI_AVEncMPVGOPSize, (fps * 20).into()); set(&CODECAPI_AVEncCommonQualityVsSpeed, 33u32.into());
+        set(&CODECAPI_AVEncCommonRateControlMode, (eAVEncCommonRateControlMode_CBR.0 as u32).into()); set(&CODECAPI_AVEncCommonMeanBitRate, bits.into()); set(&CODECAPI_AVEncCommonBufferSize, (burst(bits, fps) / 8).into()); set(&CODECAPI_AVLowLatencyMode, true.into()); set(&CODECAPI_AVEncMPVDefaultBPictureCount, 0u32.into()); set(&CODECAPI_AVEncMPVGOPSize, (fps * 20).into()); set(&CODECAPI_AVEncCommonQualityVsSpeed, 33u32.into());
         let m = MFCreateMediaType()?; m.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?; m.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?; m.SetUINT32(&MF_MT_AVG_BITRATE, bits)?; let common = |m: &IMFMediaType| -> Result<()> { m.SetUINT64(&MF_MT_FRAME_RATE, two(fps, 1))?; m.SetUINT64(&MF_MT_FRAME_SIZE, two(w, h))?; m.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, two(1, 1))?; m.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?; m.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?; m.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?; m.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?; m.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32) };
         common(&m)?; m.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32)?; t.SetOutputType(o[0], &m, 0)?; let k = MFCreateMediaType()?; k.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?; k.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?; common(&k)?; t.SetInputType(i[0], &k, 0)?;
         t.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?; t.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?; let ev = if later { Some(t.cast()?) } else { None };
         Ok(Packer { t, api, ev, room: 0, ids: (i[0], o[0]), long: 10_000_000 / fps as i64, head: vec![], name: String::from_utf16_lossy(&n[..l as usize]) })
     } }
-    pub fn bits(&self, b: u32) { if let Some(a) = &self.api { let _ = unsafe { a.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &b.into()) }; } }
+    /// How many bits a second, and how far one picture may go beyond its share.
+    pub fn bits(&self, b: u32, fps: u32) { if let Some(a) = &self.api { let _ = unsafe { a.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &b.into()) }; let _ = unsafe { a.SetValue(&CODECAPI_AVEncCommonBufferSize, &(burst(b, fps) / 8).into()) }; } }
     fn sort(&mut self, s: IMFSample) -> Result<(bool, Vec<u8>)> { let mut d = bytes(&s)?; let key = unsafe { s.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) == 1 } || kinds(&d).contains(&5); if key { if kinds(&d).contains(&7) { self.head = heads(&d) } else { if self.head.is_empty() && let Ok(t) = unsafe { self.t.GetOutputCurrentType(self.ids.1) } { let mut b = vec![0; 512]; let mut n = 0; if unsafe { t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut b, Some(&mut n)) }.is_ok() { b.truncate(n as usize); self.head = b } } let mut x = self.head.clone(); x.append(&mut d); d = x } } Ok((key, d)) }
     /// One picture in, and whatever is ready out. `whole`: one that can be shown without the ones before it.
     pub fn put(&mut self, nv12: &[u8], at: i64, whole: bool) -> Result<Vec<(bool, Vec<u8>)>> {
@@ -61,3 +62,13 @@ impl Unpacker {
     fn pull(&mut self, v: &mut Vec<Pic>) -> Result<()> { loop { match output(&self.t, 0)? { Got::Sample(s) => v.push(Pic { d: bytes(&s)?, stride: self.stride, rows: self.rows, w: self.w, h: self.h, old: self.old }), Got::Changed => self.choose()?, Got::More => return Ok(()) } } }
 }
 pub fn start() { unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); let _ = MFStartup(MF_VERSION, MFSTARTUP_FULL); } }
+
+#[cfg(test)]
+mod tests {
+    /// How long it takes to unpack a film. usage: FILM=pictures.h264 (and pictures.txt with their sizes) ... how_fast --nocapture --ignored
+    #[test] #[ignore] fn how_fast() {
+        super::start(); let f = std::env::var("FILM").expect("a film"); let d = std::fs::read(&f).unwrap(); let long: Vec<usize> = std::fs::read_to_string(f.replace(".h264", ".txt")).unwrap().lines().map(|l| l.split(' ').nth(2).unwrap().parse().unwrap()).collect();
+        let mut u = super::Unpacker::new().unwrap(); let (mut at, mut out, mut took) = (0, 0, vec![]); for n in long { let t = std::time::Instant::now(); out += u.put(&d[at..at + n]).unwrap().len(); took.push(t.elapsed().as_secs_f64() * 1000.0); at += n }
+        let all: f64 = took.iter().sum(); let n = took.len(); took.sort_by(f64::total_cmp); println!("{f}: {out} of {n} pictures, {:.1} ms each, 95%: {:.1}, so {:.0} a second", all / n as f64, took[n * 95 / 100], n as f64 / all * 1000.0);
+    }
+}

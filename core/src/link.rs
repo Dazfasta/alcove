@@ -9,10 +9,10 @@ use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, Signatu
 use std::{net::SocketAddr, sync::{Arc, Mutex, RwLock}, time::{Duration, Instant}};
 use tokio::{sync::mpsc, task::JoinSet, time::{sleep, timeout}};
 
-/// What we speak, best first. `alcove/1` only had the chat, `alcove/2` also voice, `alcove/3` streams, `alcove/4` more than two, `alcove/5` can ring, and `alcove/6` says what game is played and shows a small picture of a stream.
-const TALK: [&[u8]; 6] = [b"alcove/6", b"alcove/5", b"alcove/4", b"alcove/3", b"alcove/2", b"alcove/1"];
+/// What we speak, best first. `alcove/1` only had the chat, `alcove/2` also voice, `alcove/3` streams, `alcove/4` more than two, `alcove/5` can ring, `alcove/6` says what game is played and shows a small picture of a stream, and `alcove/7` has a picture of who you are.
+const TALK: [&[u8]; 7] = [b"alcove/7", b"alcove/6", b"alcove/5", b"alcove/4", b"alcove/3", b"alcove/2", b"alcove/1"];
 /// How much the friend's Alcove knows: 1 the chat, 2 voice, 3 streams, 4 more than two.
-pub fn speaks(c: &Connection) -> u8 { c.handshake_data().and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok()).and_then(|d| d.protocol).and_then(|p| TALK.iter().position(|t| *t == p)).map_or(1, |i| 6 - i as u8) }
+pub fn speaks(c: &Connection) -> u8 { c.handshake_data().and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok()).and_then(|d| d.protocol).and_then(|p| TALK.iter().position(|t| *t == p)).map_or(1, |i| 7 - i as u8) }
 const HEAD: [u8; 12] = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];      // what comes before an Ed25519 key
 
 /// Whose keys we accept. Everybody else is turned away before a single word is said.
@@ -46,7 +46,7 @@ fn configs_with(me: &Me, friends: Arc<RwLock<Vec<Public>>>, kx_groups: Vec<&'sta
     s.alpn_protocols = TALK.map(|t| t.to_vec()).into(); s.send_tls13_tickets = 0; s.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
     let mut c = rustls::ClientConfig::builder_with_provider(how).with_protocol_versions(&[&rustls::version::TLS13])?.dangerous().with_custom_certificate_verifier(only).with_client_cert_resolver(Arc::new(rustls::client::AlwaysResolvesClientRawPublicKeys::new(mine)));
     c.alpn_protocols = TALK.map(|t| t.to_vec()).into(); c.resumption = rustls::client::Resumption::disabled(); c.enable_sni = false;
-    let mut t = TransportConfig::default(); /* a friend who is silent this long is looked for again */ t.keep_alive_interval(Some(Duration::from_secs(2))).max_idle_timeout(Some(VarInt::from_u32(7_000).into())).max_concurrent_uni_streams(VarInt::from_u32(240)).stream_receive_window(VarInt::from_u32(6 << 20)).datagram_send_buffer_size(48 << 10).send_fairness(false); let t = Arc::new(t);
+    let mut t = TransportConfig::default(); /* a friend who is silent this long is looked for again */ t.keep_alive_interval(Some(Duration::from_secs(2))).max_idle_timeout(Some(VarInt::from_u32(7_000).into())).max_concurrent_uni_streams(VarInt::from_u32(240)).stream_receive_window(VarInt::from_u32(6 << 20)).datagram_send_buffer_size(48 << 10).send_fairness(false)./* wifi and some routers let packets overtake each other; that is no loss */packet_threshold(8).congestion_controller_factory(Arc::new(crate::road::Free)); let t = Arc::new(t);
     let mut s = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(s)?)); s.transport_config(t.clone()); let mut c = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(c)?)); c.transport_config(t); Ok((s, c))
 }
 fn whose(c: &Connection) -> Option<Public> { c.peer_identity()?.downcast::<Vec<CertificateDer>>().ok()?.first()?.strip_prefix(&HEAD)?.try_into().ok() }

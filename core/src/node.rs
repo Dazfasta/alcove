@@ -23,7 +23,9 @@ pub enum Do { Name(String), Color(u8), Invite, Join(Code), Stop, Compared(Public
     Ring(Public, bool), /// The game I play, while I am in the lounge: its name and its small picture.
     Playing(Option<Game>), /// A small picture of their stream, please.
     Peek(Public), /// The picture they asked for.
-    Peeked(Public, Arc<Vec<u8>>), Quit }
+    Peeked(Public, Arc<Vec<u8>>), /// A picture of me, for beside my name. Empty: only the letter.
+    Look(Arc<Vec<u8>>), /// Say, Send or Typing, but only for this one.
+    Private(Public, Box<Do>), Quit }
 /// What somebody streams. Nothing is sent until a friend wants to watch.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Show { pub height: u32, pub fps: u32, pub sound: bool }
@@ -32,9 +34,17 @@ pub struct Show { pub height: u32, pub fps: u32, pub sound: bool }
 pub struct Game { pub name: String, pub icon: Vec<u8> }
 /// The most a picture from a friend may weigh: it has to fit in one message.
 pub const PICTURE: usize = 48 << 10;
+/// A picture of a person is a small JPEG and nothing else. Its first bytes say how big it is, before anything unpacks it.
+pub fn is_look(b: &[u8]) -> bool {
+    let two = |i: usize| Some((*b.get(i)? as usize) << 8 | *b.get(i + 1)? as usize);
+    let size = || { let mut i = 2; loop { if *b.get(i)? != 0xff { return None } match *b.get(i + 1)? { 0xc0..=0xc2 => return Some((two(i + 7)?, two(i + 5)?)), 0xc3..=0xcf if b[i + 1] != 0xc4 && b[i + 1] != 0xcc => return None, 0xda => return None, _ => i += 2 + two(i + 2)? } } };
+    b.len() <= PICTURE && b.starts_with(&[0xff, 0xd8]) && size().is_some_and(|(w, h)| (1..=512).contains(&w) && (1..=512).contains(&h))
+}
 /// Who sits in the lounge, and what they share. `music` is what they are playing for everybody.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct CallState { pub inside: bool, pub muted: bool, pub music: Option<String> }
+pub struct CallState { pub inside: bool, pub muted: bool, pub music: Option<String>, /// They have turned off all sound. Last, as an older Alcove neither sends nor reads it.
+    #[serde(deserialize_with = "perhaps")] pub deaf: bool }
+fn perhaps<'a, D: serde::Deserializer<'a>>(d: D) -> std::result::Result<bool, D::Error> { Ok(bool::deserialize(d).unwrap_or(false)) }
 /// Somebody in the room. `gone`: removed, but what they said is still there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Person { pub who: Public, pub name: String, pub number: String, pub compared: bool, pub gone: bool }
@@ -49,12 +59,15 @@ pub enum News {
     Used, /// How much their Alcove knows.
     Speaks(Public, u8), /// They want me in the lounge. `false`: they gave up, or cannot come when I rang.
     Ring(Public, bool), Playing(Public, Option<Game>), /// They want to see a small picture of my stream.
-    Peek(Public), Peeked(Public, Arc<Vec<u8>>),
+    Peek(Public), Peeked(Public, Arc<Vec<u8>>), /// The picture of somebody, or of me. Empty: they have none.
+    Look(Option<Public>, Arc<Vec<u8>>), /// Their Alcove knows private messages.
+    CanPrivate(Public), /// They have got everything up to here, also what was private.
+    Reached(Public, u64),
 }
 #[derive(Serialize, Deserialize, Debug)]
 enum Frame { Hello { name: String, have: u64, secret: Hash }, Pair { name: String }, Op { nr: u64, op: Op }, Have(u64), Typing(bool), Want(Hash), Name(String), Call(CallState), Show(Option<Show>), Watch(Option<u32>), Key,
     /// Everybody I know, so that you can introduce those I do not.
-    Room(Vec<Public>), Meet { who: Public, name: String, secret: Secret, first: bool }, Met(Public), Ring(bool), Playing(Option<Game>), Peek, Peeked(Vec<u8>) }
+    Room(Vec<Public>), Meet { who: Public, name: String, secret: Secret, first: bool }, Met(Public), Ring(bool), Playing(Option<Game>), Peek, Peeked(Vec<u8>), Look(Vec<u8>) }
 const FRAME: usize = 64 << 10;
 
 async fn put(s: &mut SendStream, f: &Frame) -> Result<()> { let b = postcard::to_allocvec(f)?; s.write_all(&(b.len() as u32).to_le_bytes()).await?; s.write_all(&b).await?; Ok(()) }
@@ -78,12 +91,25 @@ impl Air {
         let twice = (b.first() == Some(&VOICE)).then(|| self.before.lock().unwrap().replace((std::time::Instant::now(), b.clone()))).flatten().filter(|p| p.0.elapsed() < Duration::from_millis(100)).map(|p| bytes::Bytes::from(double(&p.1, &b)));
         let b: bytes::Bytes = b.into(); for (w, (c, inside)) in self.conns.lock().unwrap().iter() { if *inside && (!only || self.film.watched_by(w)) { let t = twice.as_ref().filter(|t| speaks(c) >= 6 && c.max_datagram_size().is_some_and(|m| t.len() <= m)); let _ = c.send_datagram(t.unwrap_or(&b).clone()); } }
     }
+    /// Whether anybody else sits in the lounge. As long as nobody does, voice need not even be made.
+    pub fn company(&self) -> bool { self.conns.lock().unwrap().values().any(|c| c.1) }
     pub fn listen(&self, f: Option<Ear>) { *self.ear.lock().unwrap() = f }
 }
 /// The first byte of a voice packet, and of two of them in one.
 const VOICE: u8 = 1; const TWICE: u8 = 9;
 fn double(before: &[u8], now: &[u8]) -> Vec<u8> { let mut t = Vec::with_capacity(before.len() + now.len() + 1); t.push(TWICE); t.extend_from_slice(&((before.len() - 1) as u16).to_le_bytes()); t.extend_from_slice(&before[1..]); t.extend_from_slice(&now[1..]); t }
 fn halves(b: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> { let n = u16::from_le_bytes([*b.get(1)?, *b.get(2)?]) as usize; let (a, c) = b.get(3..)?.split_at_checked(n)?; let one = |x: &[u8]| { let mut v = vec![VOICE]; v.extend_from_slice(x); v }; Some((one(a), one(c))) }
+/// Which pieces of voice have been passed on already: the newest number, and which of the sixty-three before it. Everything comes twice,
+/// and whoever plays it must not notice: a sound that begins anew with other numbers would never be believed if each of them came twice.
+#[derive(Default)] struct Once { who: [u8; 4], top: Option<u16>, seen: u64 }
+impl Once {
+    fn first(&mut self, b: &[u8]) -> bool {
+        if b.first() != Some(&VOICE) || b.len() < 13 { return true } let (n, who) = (u16::from_be_bytes([b[3], b[4]]), [b[9], b[10], b[11], b[12]]);
+        let d = match self.top { Some(t) if who == self.who => n.wrapping_sub(t) as i16, _ => i16::MAX };
+        if !(-63..=63).contains(&d) { *self = Once { who, top: Some(n), seen: 1 }; return true }
+        if d > 0 { self.top = Some(n); self.seen = self.seen << d | 1; return true } let bit = 1u64 << -d; let new = self.seen & bit == 0; self.seen |= bit; new
+    }
+}
 /// For measuring: this many packets of sound in a hundred never arrive.
 pub static LOSE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 fn lost() -> bool { static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1); let p = LOSE.load(Relaxed) as u64; p > 0 && (N.fetch_add(1, Relaxed).wrapping_mul(0x9E3779B97F4A7C15) >> 33) % 100 < p }
@@ -104,14 +130,14 @@ struct Room { store: Store, key: Me, setup: fn() -> Setup, me: Mutex<Self_>, tal
     behind: std::sync::atomic::AtomicBool, /// How much I had said when the program started.
     start: usize }
 impl Room {
-    /// A line to somebody. If there already is one to them, that one ends.
     /// This computer moved to another network. The old lines lead nowhere: everybody is looked for again at once.
     fn moved(self: &Arc<Self>) { let all: Vec<Public> = self.me.lock().unwrap().here().map(|p| p.b.who).collect(); for w in all { self.begin(Some(w), None) } }
+    /// A line to somebody. If there already is one to them, that one ends.
     fn begin(self: &Arc<Self>, who: Option<Public>, code: Option<(Code, Side)>) {
         self.cut(who, None); let line = Arc::new(Line { who: who.into(), code: code.into(), end: Default::default(), task: Default::default() }); self.lines.lock().unwrap().push(line.clone()); let mut t = line.task.lock().unwrap(); *t = Some(tokio::spawn(keep_going(self.clone(), line.clone())));
     }
     /// Everybody, and everything that was said.
-    fn forget_all(self: &Arc<Self>) { let room = self; let _ = room.store.keep_code(None); let all: Vec<_> = room.lines.lock().unwrap().iter().map(|l| l.who()).collect(); for w in all { room.cut(w, None) } room.wanted.lock().unwrap().clear(); *room.reached.lock().unwrap() = 0; { let mut m = room.me.lock().unwrap(); m.pals.clear(); m.intros.clear() } room.save(); let mut t = room.talk.lock().unwrap(); *t = Talk::default(); let r = room.store.rewrite(&t); room.behind.store(r.is_err(), Relaxed); room.try_(r); room.store.tidy(&t) }
+    fn forget_all(self: &Arc<Self>) { let room = self; let _ = room.store.keep_code(None); let all: Vec<_> = room.lines.lock().unwrap().iter().map(|l| l.who()).collect(); for w in all { room.cut(w, None) } room.wanted.lock().unwrap().clear(); *room.reached.lock().unwrap() = 0; { let mut m = room.me.lock().unwrap(); for p in &m.pals { let _ = room.store.keep_look(Some(&p.b.who), &[]); } m.pals.clear(); m.intros.clear() } room.save(); let mut t = room.talk.lock().unwrap(); *t = Talk::default(); let r = room.store.rewrite(&t); room.behind.store(r.is_err(), Relaxed); room.try_(r); room.store.tidy(&t) }
     fn invite(self: &Arc<Self>) { let c = Code::new(); if self.try_(self.store.keep_code(Some(&(c.clone(), true)))) { self.say(News::Code(c.to_string())); self.begin(None, Some((c, Side::A))) } }
     /// Goes on waiting for the one who has my code, or whose code I have.
     fn wait(self: &Arc<Self>) { if let Some((c, made)) = self.store.code() { self.begin(None, Some((c, if made { Side::A } else { Side::B }))) } }
@@ -136,11 +162,14 @@ impl Room {
         if new { self.save(); self.intro.send_modify(|n| *n += 1) }
     }
     /// What this friend gets to see of my list: nothing from before they came, and no words that were changed back then.
-    fn for_them(&self, i: usize, from: i64) -> Option<Op> { let t = self.talk.lock().unwrap(); let op = t.mine.get(i)?; if from > 0 && let Op::Edit { id, .. } = op && !t.mine[(from as usize).min(i)..i].iter().any(|o| matches!(o, Op::Say { id: x, .. } if x == id)) { return Some(Op::Delete { id: 0 }) } Some(op.clone()) }
+    /// And nothing that is only for somebody else.
+    fn for_them(&self, who: &Public, level: u8, i: usize, from: i64) -> Option<Op> { let t = self.talk.lock().unwrap(); let op = t.mine.get(i)?; if let Op::Private { to, .. } = op && (to != who || level < 7) { return Some(Op::Delete { id: 0 }) } if from > 0 && let Op::Edit { id, .. } = op.what() && !t.mine[(from as usize).min(i)..i].iter().any(|o| matches!(o.what(), Op::Say { id: x, .. } if x == id)) { return Some(Op::Delete { id: 0 }) } Some(op.clone()) }
     fn try_(&self, r: Result<()>) -> bool { if let Err(e) = &r { self.say(News::Broken(e.to_string())) } r.is_ok() }
     fn say(&self, n: News) { let _ = self.out.try_send(n); }
     fn tell(&self, to: Option<Public>, f: Frame) { let _ = self.live.send((to, Arc::new(f))); }
     fn save(&self) { let m = self.me.lock().unwrap(); if let Err(e) = self.store.save(&m) { self.say(News::Broken(e.to_string())) } }
+    /// Whom a message is private with: what is done to it stays there too.
+    fn with(&self, id: crate::talk::Id) -> Option<Public> { self.talk.lock().unwrap().get(id).and_then(|m| m.with) }
     fn add(&self, who: Option<Public>, op: Op) {
         let mut t = self.talk.lock().unwrap(); let i = t.count() as u64; let (change, scrub) = t.add(who, op);
         let r = if scrub || self.behind.load(Relaxed) { self.store.rewrite(&t) } else { self.store.append(i, who, match who { None => t.mine.last(), Some(w) => t.theirs[&w].last() }.expect("just added")) }; self.behind.store(r.is_err(), Relaxed); if let Err(e) = r { self.say(News::Broken(e.to_string())) } if matches!(change, Some(Change::Gone(_))) { self.store.tidy(&t) }
@@ -154,13 +183,15 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
     if store.tried() { me.pals.clear(); me.intros.clear(); store.save(&me)?; store.rewrite(&Talk::default())?; let _ = store.keep_code(None); store.back()?; }
     let talk = store.talk()?; store.tidy(&talk); let key = Me::from_seed(me.seed)?; let waiting = store.code();
     let start = talk.mine.len(); let room = Arc::new(Room { start, store, key, setup: o.setup, me: me.into(), talk: talk.into(), out, fresh: watch::channel(0).0, intro: watch::channel(0).0, live: broadcast::channel(64).0, lines: Default::default(), notes: Default::default(), wanted: Default::default(), air, call: Default::default(), show: Default::default(), playing: Default::default(), watch: Default::default(), reached: Default::default(), coming: Default::default(), behind: Default::default() }); room.air.film.here();
-    let all: Vec<Public> = { let m = room.me.lock().unwrap(); room.say(News::Ready { name: m.name.clone(), color: m.color, friends: m.pals.iter().map(|p| room.shown(p)).collect(), msgs: room.talk.lock().unwrap().msgs.clone(), keyring: room.store.in_keyring, code: waiting.as_ref().map(|c| (c.0.to_string(), c.1)) }); m.here().map(|p| p.b.who).collect() };
+    let all: Vec<Public> = { let m = room.me.lock().unwrap(); room.say(News::Ready { name: m.name.clone(), color: m.color, friends: m.pals.iter().map(|p| room.shown(p)).collect(), msgs: room.talk.lock().unwrap().msgs.clone(), keyring: room.store.in_keyring, code: waiting.as_ref().map(|c| (c.0.to_string(), c.1)) }); for w in std::iter::once(None).chain(m.pals.iter().map(|p| Some(p.b.who))) { let b = room.store.look(w.as_ref()); if is_look(&b) { room.say(News::Look(w, Arc::new(b))) } } for w in room.store.able() { room.say(News::CanPrivate(w)) } m.here().map(|p| p.b.who).collect() };
     for w in all { room.begin(Some(w), None) } room.wait();
     // Wi-Fi to the phone's network, a VPN on or off: our address at home changes. Nothing is sent to find that out
     let watcher = { let room = room.clone(); tokio::spawn(async move { if (room.setup)().near.is_some() { return } let mut last = crate::wire::routes(); loop { sleep(Duration::from_secs(2)).await; let now = crate::wire::routes(); if !now.is_empty() && now != last { let had = !last.is_empty(); last = now; if had { *room.notes.lock().await = None; room.moved() } } } }) };
     while let Some(d) = todo.recv().await {
+        let (only, d) = match d { Do::Private(w, d) if matches!(*d, Do::Say { .. } | Do::Send { .. } | Do::Typing(_)) => (Some(w), *d), d => (None, d) };
         match d {
             Do::Name(n) => { let n = tidy_name(&n); room.me.lock().unwrap().name = n.clone(); room.save(); room.tell(None, Frame::Name(n)) }
+            Do::Look(b) => if b.is_empty() || is_look(&b) { let r = room.store.keep_look(None, &b); room.try_(r); room.say(News::Look(None, b.clone())); room.tell(None, Frame::Look(b.to_vec())) }
             Do::Color(c) => { room.me.lock().unwrap().color = c; room.save() }
             Do::Invite => { if room.me.lock().unwrap().here().count() + 1 >= MOST { room.say(News::Full); continue } room.invite() }
             // somebody with a code comes into a room; two rooms are never made into one
@@ -180,13 +211,13 @@ async fn run(o: Options, mut todo: mpsc::UnboundedReceiver<Do>, out: async_chann
             // the code that waits for a real friend is put away as long as the test friend is here
             Do::Trial(true) => { if !room.me.lock().unwrap().pals.is_empty() || !room.try_(room.store.aside()) { continue } room.invite() }
             Do::Trial(false) => { room.forget_all(); if room.try_(room.store.back().map(|_| ())) { room.wait() } }
-            Do::Say { room: r, text, answers } => { let text: String = text.chars().take(LONGEST).collect(); let op = room.talk.lock().unwrap().say(r, text, answers, None); room.add(None, op) }
-            Do::Send { room: r, name, bytes, picture } => if bytes.len() as u64 > BIGGEST { room.say(News::TooBig) } else { let hash = match room.store.keep(&bytes) { Ok(h) => h, Err(e) => { room.say(News::Broken(e.to_string())); continue } }; let f = File { name: name.chars().take(100).collect(), size: bytes.len() as u64, hash, picture }; let op = room.talk.lock().unwrap().say(r, String::new(), None, Some(f)); room.add(None, op); room.say(News::File(hash, bytes)) },
-            Do::Edit(id, text) => { let text = text.chars().take(LONGEST).collect(); room.add(None, Op::Edit { id, text }) }
-            Do::Delete(id) => room.add(None, Op::Delete { id }),
-            Do::Like(id, emoji) => { let on = room.talk.lock().unwrap().get(id).is_some_and(|m| !m.likes.iter().any(|l| l.0 == emoji && l.1)); room.add(None, Op::Like { id, emoji, on }) }
+            Do::Say { room: r, text, answers } => { let text: String = text.chars().take(LONGEST).collect(); let op = room.talk.lock().unwrap().say(r, text, answers, None); room.add(None, op.only_for(only)) }
+            Do::Send { room: r, name, bytes, picture } => if bytes.len() as u64 > BIGGEST { room.say(News::TooBig) } else { let hash = match room.store.keep(&bytes) { Ok(h) => h, Err(e) => { room.say(News::Broken(e.to_string())); continue } }; let f = File { name: name.chars().take(100).collect(), size: bytes.len() as u64, hash, picture }; let op = room.talk.lock().unwrap().say(r, String::new(), None, Some(f)); room.add(None, op.only_for(only)); room.say(News::File(hash, bytes)) },
+            Do::Edit(id, text) => { let text = text.chars().take(LONGEST).collect(); room.add(None, Op::Edit { id, text }.only_for(room.with(id))) }
+            Do::Delete(id) => room.add(None, Op::Delete { id }.only_for(room.with(id))),
+            Do::Like(id, emoji) => { let on = room.talk.lock().unwrap().get(id).is_some_and(|m| !m.likes.iter().any(|l| l.0 == emoji && l.1)); room.add(None, Op::Like { id, emoji, on }.only_for(room.with(id))) }
             Do::Quit => break,
-            Do::Typing(y) => room.tell(None, Frame::Typing(y)),
+            Do::Typing(y) => room.tell(only, Frame::Typing(y)), Do::Private(..) => {}
             Do::Want(h) => if room.store.has(&h) { let r = room.clone(); tokio::task::spawn_blocking(move || match r.store.file(&h) { Ok(b) => r.say(News::File(h, Arc::new(b))), Err(e) => r.say(News::Broken(e.to_string())) }); } else if !room.coming.lock().unwrap().contains(&h) && room.wanted.lock().unwrap().insert(h) { let all: Vec<_> = room.talk.lock().unwrap().msgs.iter().filter(|m| m.file.as_ref().is_some_and(|f| f.hash == h)).filter_map(|m| m.who).collect(); for w in all { room.tell(Some(w), Frame::Want(h)) } },
         }
     }
@@ -218,21 +249,21 @@ impl Drop for Drop_ { fn drop(&mut self) { self.0.abort() } }
 async fn session(room: &Arc<Room>, line: &Arc<Line>, c: Connection, who: Public) -> Result<()> {
     // the lower key speaks first here too, so there is exactly one stream for the conversation
     let key = &room.key; let (mut s, mut r) = if key.public() < who { let mut x = c.open_bi().await?; x.0.write_all(b"T").await?; x } else { let mut x = timeout(Duration::from_secs(10), c.accept_bi()).await??; let mut t = [0]; x.1.read_exact(&mut t).await?; x };
-    let mut heard = room.live.subscribe(); let mut fresh = room.fresh.subscribe(); let mut intro = room.intro.subscribe();
+    let mut heard = room.live.subscribe(); let mut fresh = room.fresh.subscribe(); let mut intro = room.intro.subscribe(); let mut again = room.air.film.again.subscribe();
     let mut shared = [0u8; 32]; c.export_keying_material(&mut shared, b"alcove 2026 our secret", b"").map_err(|_| "no shared secret")?;
     let known = room.me.lock().unwrap().pal(&who).is_some_and(|p| !p.given); let name = room.me.lock().unwrap().name.clone(); if !known { put(&mut s, &Frame::Pair { name: name.clone() }).await?; }
     let hello = |room: &Room| Frame::Hello { name: name.clone(), have: room.talk.lock().unwrap().heard(&who) as u64, secret: room.me.lock().unwrap().pal(&who).map_or([0; 32], |p| tag(&p.b.secret)) };
     let mut greeted = known; if known { put(&mut s, &hello(room)).await?; }
     let (into, mut frames) = mpsc::channel::<Frame>(64); let _ear = Drop_(tokio::spawn(async move { while let Ok(f) = get(&mut r).await { if into.send(f).await.is_err() { return } } }));
-    let (r2, c2) = (room.clone(), c.clone()); let _files = Drop_(tokio::spawn(async move { while let Ok(x) = c2.accept_uni().await { let r = r2.clone(); tokio::spawn(async move { let mut x = x; let mut h = [0; 32]; if x.read_exact(&mut h).await.is_err() { return } if Shot::is(&h) { r.air.film.take(who, h, x).await } else { let _ = take_file(&r, h, x).await; } }); } }));
+    let (r2, c2) = (room.clone(), c.clone()); let _files = Drop_(tokio::spawn(async move { while let Ok(x) = c2.accept_uni().await { let r = r2.clone(); let trip = c2.rtt(); tokio::spawn(async move { let mut x = x; let mut h = [0; 32]; if x.read_exact(&mut h).await.is_err() { return } if Shot::is(&h) { r.air.film.take(who, h, x, trip).await } else { let _ = take_file(&r, h, x).await; } }); } }));
     let level = speaks(&c); let sound = level >= 2;
-    let (r3, c3) = (room.clone(), c.clone()); let _air = Drop_(tokio::spawn(async move { while let Ok(b) = c3.read_datagram().await { if lost() { continue } if let Some(f) = &*r3.air.ear.lock().unwrap() { if b.first() != Some(&TWICE) { f(&who, &b) } else if let Some((before, now)) = halves(&b) { f(&who, &before); f(&who, &now) } } } }));
+    let (r3, c3) = (room.clone(), c.clone()); let _air = Drop_(tokio::spawn(async move { let mut once = Once::default(); while let Ok(b) = c3.read_datagram().await { if lost() { continue } if let Some(f) = &*r3.air.ear.lock().unwrap() { let mut go = |b: &[u8]| if once.first(b) { f(&who, b) }; if b.first() != Some(&TWICE) { go(&b) } else if let Some((before, now)) = halves(&b) { go(&before); go(&now) } } } }));
     let mut peeked: Option<std::time::Instant> = None; let mut tick = tokio::time::interval(Duration::from_secs(3)); let hello_by = tokio::time::Instant::now() + Duration::from_secs(12); let mut sent: Option<usize> = None;       // how far into my list the friend has come, once they told me
     let turns = Arc::new(tokio::sync::Semaphore::new(3)); let mut from = 0i64; let mut told: HashSet<Public> = HashSet::new(); let mut news = false;
     let here = |room: &Room| if let Some(p) = room.person(&who) { room.say(News::Friend(p)) };
     loop {
         // a few at a time, and listening in between: if both only talked, both would wait for ever
-        let mut more = false; if let Some(n) = &mut sent { for _ in 0..16 { let op = room.for_them(*n, from); more = op.is_some(); let Some(op) = op else { break }; *n += 1; put(&mut s, &Frame::Op { nr: (*n as i64 - from) as u64, op }).await?; } }
+        let mut more = false; if let Some(n) = &mut sent { for _ in 0..16 { let op = room.for_them(&who, level, *n, from); more = op.is_some(); let Some(op) = op else { break }; *n += 1; put(&mut s, &Frame::Op { nr: (*n as i64 - from) as u64, op }).await?; } }
         if news && level >= 4 { news = false; let all: Vec<Frame> = { let m = room.me.lock().unwrap(); m.intros.iter().filter(|i| i.to == who && !told.contains(&i.who)).filter_map(|i| m.pal(&i.who).map(|p| Frame::Meet { who: i.who, name: p.b.name.clone(), secret: i.secret, first: i.first })).collect() }; for f in all { if let Frame::Meet { who, .. } = &f { told.insert(*who); } put(&mut s, &f).await?; } }
         tokio::select! {
             _ = std::future::ready(()), if more => {}
@@ -251,14 +282,14 @@ async fn session(room: &Arc<Room>, line: &Arc<Line>, c: Connection, who: Public)
                 }
                 Frame::Hello { name: n, have, secret } => {
                     let n = tidy_name(&n); let mut changed = false; { let mut m = room.me.lock().unwrap(); let p = m.pal_mut(&who).ok_or("not a friend yet")?; if p.b.name != n { p.b.name = n; changed = true } if tag(&p.b.secret) == secret && p.b.old.take().is_some() { changed = true } if p.fresh { p.from -= have.min(1 << 40) as i64; p.fresh = false; changed = true } from = p.from } if changed { room.save() }
-                    here(room); room.say(News::Speaks(who, level)); remember(room, &who, have)?; let at = from + have as i64; sent = Some(at.max(0) as usize); room.reach(at); if line.code.lock().unwrap().take().is_some() { let _ = room.store.keep_code(None); room.say(News::Used) }
-                    if sound { room.air.conns.lock().unwrap().insert(who, (c.clone(), false)); } let call = room.call.lock().unwrap().clone(); if sound && call != CallState::default() { put(&mut s, &Frame::Call(call)).await?; } let show = room.show.lock().unwrap().clone(); if level >= 3 && show.is_some() { put(&mut s, &Frame::Show(show)).await?; } let playing = room.playing.lock().unwrap().clone(); if level >= 6 && playing.is_some() { put(&mut s, &Frame::Playing(playing)).await?; } if !greeted { put(&mut s, &hello(room)).await?; greeted = true }
+                    here(room); room.say(News::Speaks(who, level)); remember(room, &who, have)?; let at = from + have as i64; sent = Some(at.max(0) as usize); room.reach(at); room.say(News::Reached(who, at.max(0) as u64)); if level >= 7 { let mut v = room.store.able(); if !v.contains(&who) { v.push(who); let r = room.store.keep_able(&v); room.try_(r); } room.say(News::CanPrivate(who)) } if line.code.lock().unwrap().take().is_some() { let _ = room.store.keep_code(None); room.say(News::Used) }
+                    if sound { room.air.conns.lock().unwrap().insert(who, (c.clone(), false)); } let call = room.call.lock().unwrap().clone(); if sound && call != CallState::default() { put(&mut s, &Frame::Call(call)).await?; } let show = room.show.lock().unwrap().clone(); if level >= 3 && show.is_some() { put(&mut s, &Frame::Show(show)).await?; } let playing = room.playing.lock().unwrap().clone(); if level >= 6 && playing.is_some() { put(&mut s, &Frame::Playing(playing)).await?; } if level >= 7 { let b = room.store.look(None); put(&mut s, &Frame::Look(b)).await?; } if !greeted { put(&mut s, &hello(room)).await?; greeted = true }
                     let mut miss: Vec<Hash> = room.talk.lock().unwrap().msgs.iter().filter(|m| m.who == Some(who)).filter_map(|m| m.file.as_ref()).filter(|f| !room.store.has(&f.hash) && (f.picture && f.size <= 25 << 20 || room.wanted.lock().unwrap().contains(&f.hash))).map(|f| f.hash).collect(); { let c = room.coming.lock().unwrap(); miss.sort_unstable(); miss.dedup(); miss.retain(|h| !c.contains(h)) } for h in miss { room.wanted.lock().unwrap().insert(h); put(&mut s, &Frame::Want(h)).await?; }
                     if level >= 4 { news = true; let all = room.me.lock().unwrap().pals.iter().map(|p| p.b.who).collect(); put(&mut s, &Frame::Room(all)).await?; }
                 }
                 // before the hello, only the hello is listened to
                 _ if sent.is_none() => return Err("not a friend yet".into()),
-                Frame::Op { nr, op } => { let have = room.talk.lock().unwrap().heard(&who) as u64; if nr == have + 1 { let want = match &op { Op::Say { file: Some(f), .. } if f.picture && f.size <= 25 << 20 && !room.store.has(&f.hash) => Some(f.hash), _ => None }; room.add(Some(who), op); put(&mut s, &Frame::Have(nr)).await?; if let Some(h) = want { room.wanted.lock().unwrap().insert(h); put(&mut s, &Frame::Want(h)).await?; } } else if nr > have + 1 { return Err("something is missing".into()) } }
+                Frame::Op { nr, op } => { let op = match op { Op::Private { to, .. } if to != key.public() => Op::Delete { id: 0 }, o => o }; let have = room.talk.lock().unwrap().heard(&who) as u64; if nr == have + 1 { let want = match op.what() { Op::Say { file: Some(f), .. } if f.picture && f.size <= 25 << 20 && !room.store.has(&f.hash) => Some(f.hash), _ => None }; room.add(Some(who), op); put(&mut s, &Frame::Have(nr)).await?; if let Some(h) = want { room.wanted.lock().unwrap().insert(h); put(&mut s, &Frame::Want(h)).await?; } } else if nr > have + 1 { return Err("something is missing".into()) } }
                 Frame::Room(v) => { let all: Vec<Public> = room.me.lock().unwrap().here().map(|p| p.b.who).filter(|w| *w != who && !v.contains(w)).collect(); for w in all { room.introduce(who, w) } }
                 Frame::Meet { who: w, name: n, secret, first } => {
                     let b = Buddy { who: w, name: tidy_name(&n), secret, old: None, inviter: first, compared: false }; let len = room.talk.lock().unwrap().mine.len() as i64; let on = room.air.conns.lock().unwrap().contains_key(&w);
@@ -280,16 +311,18 @@ async fn session(room: &Arc<Room>, line: &Arc<Line>, c: Connection, who: Public)
                 // only while I stream, and not more often than once a second
                 Frame::Peek => if room.show.lock().unwrap().is_some() && peeked.is_none_or(|t| t.elapsed() > Duration::from_millis(900)) { peeked = Some(std::time::Instant::now()); room.say(News::Peek(who)) },
                 Frame::Peeked(b) => if b.len() <= PICTURE { room.say(News::Peeked(who, Arc::new(b))) },
-                Frame::Have(n) => room.reach(from + n.min(1 << 40) as i64),
+                Frame::Have(n) => { let n = from + n.min(1 << 40) as i64; room.reach(n); room.say(News::Reached(who, n.max(0) as u64)) }
                 Frame::Typing(y) => room.say(News::Typing(who, y)),
+                // kept, so that it is there also when they are not
+                Frame::Look(b) => if (b.is_empty() || is_look(&b)) && room.store.look(Some(&who)) != b { let r = room.store.keep_look(Some(&who), &b); room.try_(r); room.say(News::Look(Some(who), Arc::new(b))) },
                 Frame::Name(n) => { let n = tidy_name(&n); if let Some(p) = room.me.lock().unwrap().pal_mut(&who) { p.b.name = n } room.save(); here(room) }
-                Frame::Want(h) => { let mine = room.talk.lock().unwrap().msgs.iter().any(|m| m.mine && m.nr as i64 > from && m.file.as_ref().is_some_and(|f| f.hash == h)); if mine { let (c, r, turns) = (c.clone(), room.clone(), turns.clone()); tokio::spawn(async move { let Ok(_turn) = turns.acquire_owned().await else { return }; let b = tokio::task::spawn_blocking(move || r.store.file(&h)).await; if let Ok(Ok(b)) = b && let Ok(mut s) = c.open_uni().await { let _ = s.set_priority(i32::MIN); if s.write_all(&h).await.is_ok() && s.write_all(&b).await.is_ok() { let _ = s.finish(); let _ = s.stopped().await; } } }); } }
+                Frame::Want(h) => { let mine = room.talk.lock().unwrap().msgs.iter().any(|m| m.mine && m.nr as i64 > from && m.with.is_none_or(|w| w == who) && m.file.as_ref().is_some_and(|f| f.hash == h)); if mine { let (c, r, turns) = (c.clone(), room.clone(), turns.clone()); tokio::spawn(async move { let Ok(_turn) = turns.acquire_owned().await else { return }; let b = tokio::task::spawn_blocking(move || r.store.file(&h)).await; if let Ok(Ok(b)) = b && let Ok(mut s) = c.open_uni().await { let _ = s.set_priority(i32::MIN); if s.write_all(&h).await.is_ok() && s.write_all(&b).await.is_ok() { let _ = s.finish(); let _ = s.stopped().await; } } }); } }
             },
             // a friend who never says hello is not really there: hang up and knock again
             _ = tokio::time::sleep_until(hello_by), if sent.is_none() => return Err("no hello".into()),
             _ = tick.tick() => if sent.is_some() { room.say(News::Ping(who, c.rtt().as_millis() as u32)) },
-            f = heard.recv() => if let Ok((to, f)) = f && greeted && to.is_none_or(|w| w == who) && level >= match *f { Frame::Call(_) => 2, Frame::Show(_) | Frame::Watch(_) | Frame::Key => 3, Frame::Ring(_) => 5, Frame::Playing(_) | Frame::Peek | Frame::Peeked(_) => 6, _ => 1 } { put(&mut s, &f).await?; },
-            _ = room.air.film.lost.notified(), if level >= 3 => if room.air.film.watching() == Some(who) { put(&mut s, &Frame::Key).await? },
+            f = heard.recv() => if let Ok((to, f)) = f && greeted && to.is_none_or(|w| w == who) && level >= match *f { Frame::Call(_) => 2, Frame::Show(_) | Frame::Watch(_) | Frame::Key => 3, Frame::Ring(_) => 5, Frame::Playing(_) | Frame::Peek | Frame::Peeked(_) => 6, Frame::Look(_) => 7, _ => 1 } { put(&mut s, &f).await?; },
+            _ = again.changed(), if level >= 3 => if room.air.film.watching() == Some(who) { put(&mut s, &Frame::Key).await? },
             _ = intro.changed() => news = sent.is_some(),
             _ = fresh.changed() => {},
             e = c.closed() => return Err(e.into()),
@@ -316,6 +349,11 @@ async fn take_it(room: &Arc<Room>, h: Hash, mut r: RecvStream) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test] fn every_piece_of_voice_is_played_once() {
+        let p = |who: u8, n: u16| { let mut b = vec![1u8, 0x80, 96]; b.extend(n.to_be_bytes()); b.extend([0; 4]); b.extend([0, 0, 0, who, 7]); b }; let mut o = super::Once::default(); let mut go = |who, n| o.first(&p(who, n));
+        assert!(go(1, 65534)); assert!(!go(1, 65534) && go(1, 65535)); assert!(!go(1, 65535) && go(1, 0), "past the last number"); assert!(go(1, 3) && go(1, 2) && !go(1, 3) && !go(1, 2) && go(1, 1) && !go(1, 1), "out of order");
+        assert!(go(2, 4) && !go(2, 4) && go(2, 5), "another sound"); assert!(go(2, 40_000) && !go(2, 40_000) && go(2, 40_001), "begun anew"); assert!(!go(2, 40_001) && go(2, 39_990) && !go(2, 39_990)); assert!(super::Once::default().first(&[2, 1]) && super::Once::default().first(&[1]));
+    }
     #[test] fn two_voice_packets_in_one() { let (a, b) = (vec![1u8, 2, 3], vec![1u8, 4]); assert_eq!(super::halves(&super::double(&a, &b)), Some((a, b))); assert!(super::halves(&[9]).is_none() && super::halves(&[9, 9, 9, 1]).is_none()) }
     use super::*; use crate::store::tests::dir; use std::sync::OnceLock;
     static NET: OnceLock<Vec<String>> = OnceLock::new(); fn setup() -> Setup { Setup { port: 0, bootstrap: NET.get().cloned(), ask_router: false, near: None } }
@@ -341,11 +379,11 @@ mod tests {
         // both restart, and still find each other without a code
         let (da, db) = (a.d.clone(), b.d.clone()); drop(a); drop(b); sleep(Duration::from_millis(500)).await; let (a, b) = (T::at(da.clone()), T::at(db.clone())); let (x, y) = tokio::join!(a.until("a friend", pal), b.until("a friend", pal)); assert_eq!(x.1, y.1); b.tell(Do::Say { room: 0, text: "still here".into(), answers: None }); a.text("still here").await;
         // the lounge, and sound on the short way
-        b.tell(Do::Call(CallState { inside: true, ..Default::default() })); let wb = a.until("they sit down", |n| if let News::Call(w, c) = n && c.inside { Some(w) } else { None }).await; a.tell(Do::Call(CallState { inside: true, muted: false, music: Some("Song".into()) })); let c = b.until("a call", |n| if let News::Call(_, c) = n && c.inside { Some(c) } else { None }).await; assert_eq!(c.music.as_deref(), Some("Song")); let (tx, rx) = std::sync::mpsc::channel(); b.n.air.listen(Some(Box::new(move |_, x| { let _ = tx.send(x.to_vec()); }))); for i in 0..50u8 { a.n.air.send(vec![i; 300]); sleep(Duration::from_millis(5)).await } sleep(Duration::from_millis(200)).await; assert!(rx.try_iter().count() > 45);
+        b.tell(Do::Call(CallState { inside: true, ..Default::default() })); let wb = a.until("they sit down", |n| if let News::Call(w, c) = n && c.inside { Some(w) } else { None }).await; a.tell(Do::Call(CallState { inside: true, music: Some("Song".into()), ..Default::default() })); let c = b.until("a call", |n| if let News::Call(_, c) = n && c.inside { Some(c) } else { None }).await; assert_eq!(c.music.as_deref(), Some("Song")); let (tx, rx) = std::sync::mpsc::channel(); b.n.air.listen(Some(Box::new(move |_, x| { let _ = tx.send(x.to_vec()); }))); for i in 0..50u8 { a.n.air.send(vec![i; 300]); sleep(Duration::from_millis(5)).await } sleep(Duration::from_millis(200)).await; assert!(rx.try_iter().count() > 45);
         // a stream: only sent to somebody who watches, whole and in order
         a.tell(Do::Show(Some(Show { height: 1440, fps: 60, sound: true }))); let wa = b.until("a stream", |n| if let News::Show(w, Some(s)) = n && s.height == 1440 { Some(w) } else { None }).await; assert_ne!(wa, wb); b.tell(Do::Watch(wa, 1080)); a.until("somebody watches", |n| matches!(n, News::Watch(Some(1080), _)).then_some(())).await;
         let (tx, rx) = std::sync::mpsc::channel(); b.n.air.film.watch(Some((wa, Box::new(move |x| { let _ = tx.send(x); })))); for i in 0..120u32 { let whole = i == 0; assert!(a.n.air.film.send(whole, i as u64, vec![i as u8; if whole { 900_000 } else { 40_000 }])); sleep(Duration::from_millis(8)).await } sleep(Duration::from_millis(400)).await;
-        let got: Vec<_> = rx.try_iter().collect(); assert_eq!(got.len(), 120); for (i, g) in got.iter().enumerate() { assert_eq!((g.nr, g.at, g.data[0]), (i as u32, i as u64, i as u8)) } assert_eq!(a.n.air.film.lag().0, Duration::ZERO); b.tell(Do::Watch(wa, 0)); a.until("nobody watches", |n| matches!(n, News::Watch(None, _)).then_some(())).await;
+        let got: Vec<_> = rx.try_iter().collect(); assert_eq!(got.len(), 120); for (i, g) in got.iter().enumerate() { assert_eq!((g.nr, g.at, g.data[0]), (i as u32, i as u64, i as u8)) } assert_eq!(a.n.air.film.line().age, Duration::ZERO); b.tell(Do::Watch(wa, 0)); a.until("nobody watches", |n| matches!(n, News::Watch(None, _)).then_some(())).await;
         for d in [da, db] { let _ = std::fs::remove_dir_all(d); }
     }
     async fn two() -> (T, T) { net(); let (a, b) = (T::at(dir()), T::at(dir())); a.tell(Do::Name("Anna".into())); b.tell(Do::Name("Bo".into())); a.tell(Do::Invite); let code = a.until("a code", |n| if let News::Code(c) = n { Some(c) } else { None }).await; b.tell(Do::Join(Code::read(&code).unwrap())); let pal = |n| matches!(n, News::Friend(_)).then_some(()); tokio::join!(a.until("a friend", pal), b.until("a friend", pal)); (a, b) }
@@ -377,9 +415,29 @@ mod tests {
         let a = T::at(d.clone()); assert_eq!(a.until("ready", |n| if let News::Ready { code, .. } = n { Some(code) } else { None }).await, None); drop(a); let _ = std::fs::remove_dir_all(d);
     }
     /// Somebody in the room makes a code, and a new one comes in with it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_picture_of_me() {
+        let jpeg = |w: u8, n: usize| { let mut v = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc0, 0, 11, 8, w, 0, w, 0, 1, 1, 0x11, 0]; v.resize(n, 7); v };
+        assert!(is_look(&jpeg(1, 90)) && !is_look(&jpeg(9, 90)) && !is_look(&jpeg(1, PICTURE + 1)) && !is_look(b"GIF89a") && !is_look(&[0xff, 0xd8, 0xff]));
+        let (a, b) = two().await; let x = Arc::new(jpeg(1, 30000)); a.tell(Do::Look(x.clone())); let of_them = |n| if let News::Look(Some(_), b) = n { Some(b) } else { None };
+        assert_eq!(b.until("their picture", of_them).await, x); a.tell(Do::Look(Arc::new(jpeg(9, 90)))); a.tell(Do::Look(Arc::default())); assert!(b.until("no picture", of_them).await.is_empty());
+    }
     async fn comes_in(a: &T, name: &str) -> T { let n = T::at(dir()); n.tell(Do::Name(name.into())); a.tell(Do::Invite); let code = a.until("a code", |n| if let News::Code(c) = n { Some(c) } else { None }).await; n.tell(Do::Join(Code::read(&code).unwrap())); let w = name.to_string(); a.until("the new one", |n| matches!(n, News::Friend(p) if p.name == w).then_some(())).await; n }
     async fn sees(t: &T, name: &str) -> Person { let w = name.to_string(); t.until(&format!("sees {name}"), move |n| if let News::Friend(p) = n && p.name == w { Some(p) } else { None }).await }
     fn say(t: &T, s: &str) { t.tell(Do::Say { room: 0, text: s.into(), answers: None }) }
+    #[tokio::test(flavor = "multi_thread")] async fn private_between_two() {
+        let (a, b) = two().await; let c = comes_in(&b, "Carl").await; let (to_c, _) = tokio::join!(sees(&a, "Carl"), sees(&c, "Anna")); let to_c = to_c.who; sleep(Duration::from_millis(500)).await;
+        let only = |d: Do| Do::Private(to_c, Box::new(d)); a.tell(only(Do::Typing(true))); a.tell(only(Do::Say { room: 0, text: "a surprise for Bo".into(), answers: None })); let m = c.text("a surprise for Bo").await; assert_eq!(m.with, m.who); assert!(m.with.is_some());
+        // what is done to it later is private as well, from both sides, and so is a file
+        c.tell(Do::Like(m.id, "🎁".into())); a.until("the like", |n| matches!(n, News::Changed(Change::Liked(..), Some(m)) if m.likes.len() == 1).then_some(())).await; a.tell(Do::Edit(m.id, "a better surprise".into())); c.until("the edit", |n| matches!(n, News::Changed(Change::Edited(_), Some(m)) if m.text == "a better surprise").then_some(())).await;
+        a.tell(only(Do::Send { room: 0, name: "gift.png".into(), bytes: Arc::new(vec![3; 5000]), picture: true })); let got = c.until("the picture", |n| if let News::File(h, b) = n { Some((h, b)) } else { None }).await; assert_eq!(got.1.len(), 5000);
+        // Bo hears nothing of it, neither then nor when he comes back, and what is said to all still arrives
+        say(&a, "hello all"); let mut heard = vec![]; b.until("only the last", |n| { let s = format!("{n:?}"); let end = s.contains("hello all"); heard.push(s); end.then_some(()) }).await; c.text("hello all").await; assert!(!heard.concat().contains("urprise") && !heard.concat().contains("Typing"), "{heard:?}");
+        b.tell(Do::Want(got.0)); sleep(Duration::from_millis(300)).await; let d = b.d.clone(); drop(b); a.tell(only(Do::Say { room: 0, text: "while Bo is out".into(), answers: None })); c.text("while Bo is out").await; let b = T::at(d.clone()); say(&a, "welcome Bo"); b.text("welcome Bo").await; sleep(Duration::from_millis(200)).await;
+        let t = Store::open(d, false).await.unwrap().talk().unwrap(); let s = format!("{:?}{:?}{:?}", t.msgs, t.mine, t.theirs); assert!(!s.contains("urprise") && !s.contains("gift") && !s.contains("Bo is out") && !s.contains("Private"), "{s}");
+        // and it is all still private after a restart
+        let d = c.d.clone(); drop(c); let c = T::at(d); let old = c.until("ready", |n| if let News::Ready { msgs, .. } = n { Some(msgs) } else { None }).await; assert_eq!(old.iter().filter(|m| m.with.is_some()).count(), 3); assert_eq!(old.iter().filter(|m| m.with.is_none()).count(), 2);
+    }
     #[tokio::test(flavor = "multi_thread")] async fn four_in_a_room() {
         let (a, b) = two().await; say(&a, "before anybody else"); let old = b.text("before anybody else").await;
         // Bo lets Carl in, and Anna meets Carl without ever having seen the code
@@ -393,8 +451,8 @@ mod tests {
         say(&a, "I am back"); tokio::join!(b.text("I am back"), c.text("I am back"), d.text("I am back"));
         // the lounge: sound goes to those who sit there, and one can tell who is who
         for t in [&b, &d] { t.tell(Do::Call(CallState { inside: true, ..Default::default() })) } for _ in 0..2 { a.until("sits down", |n| matches!(n, News::Call(_, c) if c.inside).then_some(())).await } b.until("Dan sits down", |n| matches!(n, News::Call(_, c) if c.inside).then_some(())).await;
-        let ear = |t: &T| { let (tx, rx) = std::sync::mpsc::channel(); t.n.air.listen(Some(Box::new(move |w, x| { let _ = tx.send((*w, x[0])); }))); rx }; let (eb, ec, ed) = (ear(&b), ear(&c), ear(&d)); for _ in 0..20 { a.n.air.send(vec![1; 200]); b.n.air.send(vec![2; 200]); sleep(Duration::from_millis(10)).await } sleep(Duration::from_millis(200)).await;
-        let of = |r: &std::sync::mpsc::Receiver<(Public, u8)>| r.try_iter().fold(HashMap::new(), |mut m: HashMap<(Public, u8), u32>, x| { *m.entry(x).or_default() += 1; m }); assert_eq!(of(&eb).len(), 1); assert_eq!(of(&ec).len(), 0, "Carl is not in the lounge"); let m = of(&ed); assert_eq!(m.len(), 2); assert!(m.values().all(|n| *n > 17)); assert!(m.contains_key(&(y.who, 1)));
+        let ear = |t: &T| { let (tx, rx) = std::sync::mpsc::channel(); t.n.air.listen(Some(Box::new(move |w, x| { let _ = tx.send((*w, x[0])); }))); rx }; let (eb, ec, ed) = (ear(&b), ear(&c), ear(&d)); for i in 0..20 { let mut voice = vec![1; 200]; voice[4] = i; a.n.air.send(voice); b.n.air.send(vec![2; 200]); sleep(Duration::from_millis(10)).await } sleep(Duration::from_millis(200)).await;
+        let of = |r: &std::sync::mpsc::Receiver<(Public, u8)>| r.try_iter().fold(HashMap::new(), |mut m: HashMap<(Public, u8), u32>, x| { *m.entry(x).or_default() += 1; m }); assert_eq!(of(&eb).len(), 1); assert_eq!(of(&ec).len(), 0, "Carl is not in the lounge"); let m = of(&ed); assert_eq!(m.len(), 2); assert!(m.values().all(|n| (18..=20).contains(n)), "each piece once: {m:?}"); assert!(m.contains_key(&(y.who, 1)));
         // one stream, two who watch, one who does not
         a.tell(Do::Show(Some(Show { height: 1080, fps: 60, sound: false }))); let mut rs = vec![]; for (t, h) in [(&b, 1080), (&d, 720)] { let w = t.until("a stream", |n| if let News::Show(w, Some(_)) = n { Some(w) } else { None }).await; let (tx, rx) = std::sync::mpsc::channel(); t.n.air.film.watch(Some((w, Box::new(move |x: Shot| { let _ = tx.send(x.nr); })))); rs.push(rx); t.tell(Do::Watch(w, h)); a.until("somebody watches", |n| matches!(n, News::Watch(Some(1080), _)).then_some(())).await; } assert_eq!(a.n.air.film.watchers(), 2);
         for i in 0..60u32 { a.n.air.film.send(i == 0, 0, vec![0; 30_000]); sleep(Duration::from_millis(8)).await } sleep(Duration::from_millis(300)).await; for r in &rs { assert_eq!(r.try_iter().collect::<Vec<_>>(), (0..60).collect::<Vec<_>>()) }

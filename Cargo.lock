@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "alcove"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "alcove-core",
  "async-channel",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "alcove-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "async-channel",
  "aws-lc-rs",
@@ -64,6 +64,7 @@ dependencies = [
  "portmapper",
  "postcard",
  "quinn",
+ "quinn-proto",
  "rustls",
  "serde",
  "socket2",
@@ -72,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "alcove-engine"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "alcove-core",
  "opus",

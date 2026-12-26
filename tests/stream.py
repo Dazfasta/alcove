@@ -3,7 +3,7 @@ import duo; from duo import *
 def cpu(what, s=4):
     f = lambda r: sum(map(int, open(f"/proc/{P[r].pid}/stat").read().rsplit(")", 1)[1].split()[11:13])); x = {r: f(r) for r in P}; time.sleep(s); print("CPU", what, *(f"{r} {(f(r) - x[r]) / s:.0f} %" for r in P), flush=True)
 if __name__ == "__main__":
-    pat = subprocess.Popen(["dbus-run-session", "--", "sh", R + "/hidden.sh", "/usr/bin/python3", "-I", R + "/tests/pattern.py", "55"], env={**os.environ, "NAME": f"pattern-{os.getpid()}", "SCREEN": "2560x1440"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); node = pat.stdout.readline().strip(); print("node", node)
+    pat, node = screen(55); print("node", node)
     # an app with a sound that waits, as every paused player has: it must never hold up the window of the one who streams
     quiet = subprocess.Popen(["/usr/bin/python3", "-I", "-c", "import gi, time; gi.require_version('Gst', '1.0'); from gi.repository import Gst; Gst.init(None); p = Gst.parse_launch('audiotestsrc volume=0 ! pulsesink client-name=Quiet'); p.set_state(Gst.State.PAUSED); time.sleep(90)"], stderr=subprocess.DEVNULL)
     try:

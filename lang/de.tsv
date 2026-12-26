@@ -129,6 +129,8 @@ Nobody to ring right now	Gerade ist niemand da, den du anrufen kannst
 Ringing {}	{} wird angerufen
 Unmute	Stummschaltung aufheben
 Turn off all sound	Allen Ton ausschalten
+Turn the sound on	Ton einschalten
+All sound is off	Der ganze Ton ist aus
 Soundboard	Soundboard
 Listen together	Gemeinsam hören
 Stop	Stopp
@@ -191,6 +193,13 @@ Rose	Rosa
 Amber	Bernstein
 Violet	Violett
 Channels	Kanäle
+Mute for me	Für mich stumm
+Direct messages	Direktnachrichten
+Send a private message	Private Nachricht senden
+They need the newest Alcove for this	Dafür braucht die andere Seite das neueste Alcove
+Only between the two of you	Nur zwischen euch beiden
+Message {}	Nachricht an {}
+Only the two of you see this. Nobody else in the room gets it.	Nur ihr beide seht das. Niemand sonst im Raum bekommt es.
 Yesterday	Gestern
 Looking	Suche läuft
 Looking (is the internet on?)	Suche läuft (ist das Internet an?)
@@ -214,6 +223,12 @@ Encrypted, but the key lies in a file, as there is no keyring here	Verschlüssel
 Peer-to-peer chat, voice and streaming	Peer-to-Peer-Chat, Sprache und Streaming
 No server, no account, no ads, no previews. Only you and your friends can read what you write.	Kein Server, kein Konto, keine Werbung, keine Vorschau. Nur du und deine Freunde können lesen, was ihr schreibt.
 Your name	Dein Name
+Your picture	Dein Bild
+What the others see beside your name	Was die anderen neben deinem Namen sehen
+Choose a picture	Ein Bild wählen
+That picture cannot be opened	Dieses Bild lässt sich nicht öffnen
+Choose	Wählen
+Pictures	Bilder
 What the others see	Was die anderen sehen
 Your address	Deine Adresse
 This is what everybody in the room can see. Turn on a VPN first if you want to hide it	Das können alle im Raum sehen. Schalte vorher ein VPN ein, wenn du es verbergen willst
@@ -269,3 +284,16 @@ Playing now	Spielt gerade
 Stream this game	Dieses Spiel streamen
 Stream {}	{} streamen
 Playing {}	Spielt {}
+How the microphone works	So arbeitet das Mikrofon
+Always open	Immer offen
+Push to talk	Zum Sprechen drücken
+Mute key	Taste zum Stummschalten
+Turns the microphone off and on, also from inside a game	Schaltet das Mikrofon aus und ein, auch aus einem Spiel heraus
+Keys	Tasten
+Not chosen yet	Noch nicht gewählt
+Your desktop cannot listen for keys	Deine Arbeitsumgebung kann nicht auf Tasten achten
+Press a key or a mouse button	Drücke eine Taste oder Maustaste
+Mouse button {}	Maustaste {}
+With push to talk you are only heard while you hold the key	Beim Drücken zum Sprechen hört man dich nur, solange du die Taste hältst
+Donate	Spenden
+Alcove is free. A gift helps it grow.	Alcove ist kostenlos. Eine Spende hilft, dass es wächst.

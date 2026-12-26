@@ -3,7 +3,7 @@ import os, subprocess
 from duo import *
 icon = "/usr/share/icons/hicolor/256x256/apps/steam.png"
 fake = OUT + "/running"; open(fake, "w").close(); os.environ["ALCOVE_GAME"] = f"{fake}|Forza Horizon 6|{icon}"
-meet("en"); pat = subprocess.Popen(["dbus-run-session", "--", "sh", R + "/hidden.sh", "/usr/bin/python3", "-I", R + "/tests/pattern.py", "60"], env={**os.environ, "NAME": f"pattern-{os.getpid()}", "SCREEN": "2560x1440"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); node = pat.stdout.readline().strip()
+meet("en"); pat, node = screen(60)
 for r in "ab": do(r, "join")
 until("b", "sub Anna", lambda x: x == "Forza Horizon 6 true", "Bo sees what Anna plays, with its picture", 12); time.sleep(1); do("b", "shot p-playing")
 do("a", "show " + node); until("b", "live", lambda x: x == "true", "Anna is live", 8); time.sleep(1.5)

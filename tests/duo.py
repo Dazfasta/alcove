@@ -1,6 +1,6 @@
 """Two real windows on a hidden screen, driven like people would. Needs --features film builds.
 GSETTINGS_BACKEND=memory SCREEN=1920x1080 dbus-run-session -- sh hidden.sh python3 -B tests/duo.py OUT [BINARY-A] [BINARY-B]"""
-import os, subprocess, sys, time
+import atexit, os, signal, subprocess, sys, time
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); OUT = os.path.abspath(sys.argv[1]); BIN = {r: R + "/target/release/alcove" for r in "abcd"}
 if len(sys.argv) > 2: BIN["a"] = sys.argv[2]
 if len(sys.argv) > 3: BIN["b"] = sys.argv[3]
@@ -26,6 +26,16 @@ def until(r, l, ok, what, wait=90):
         if ok(x): print(f"OK  {what} ({time.time() - t:.1f} s)", flush=True); return x
         time.sleep(.25)
     do(r, "shot wrong-" + r); sys.exit(f"WRONG {what}: {x!r}")
+def screen(seconds, size="2560x1440", name="", **env):
+    """A made-up screen with a moving picture on it, and the number PipeWire knows it by. It goes away with everything in it, also when the test breaks off."""
+    p = subprocess.Popen(["dbus-run-session", "--", "sh", R + "/hidden.sh", "/usr/bin/python3", "-I", R + "/tests/pattern.py", str(seconds)], env={**os.environ, "NAME": f"pattern-{os.getpid()}{name}", "SCREEN": size, **env}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    def end():
+        try: os.killpg(p.pid, signal.SIGTERM)
+        except ProcessLookupError: pass
+    p.terminate = end; atexit.register(end)
+    for l in p.stdout:
+        if l.strip().isdigit(): return p, l.strip()
+    sys.exit("the made-up screen did not start")
 def meet(lang="sv"):
     start("a"); start("b", lang); time.sleep(2); do("a", "add"); do("a", "name Anna"); do("a", "make"); c = until("a", "code", lambda x: x.startswith("alcove-"), "a code"); do("b", "add"); do("b", "name Bo"); do("b", "have"); do("b", "paste " + c)
     until("a", "online", lambda x: x == "true", "Anna found Bo"); until("b", "online", lambda x: x == "true", "Bo found Anna"); a, b = do("a", "number"), do("b", "number"); print("OK  same number" if a == b else f"WRONG numbers {a} {b}"); do("a", "same"); do("b", "same"); time.sleep(.7)

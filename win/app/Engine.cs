@@ -37,10 +37,10 @@ static unsafe class Engine
 class FileInfo_ { public string Name, Hash; public long Size; public bool Picture; }
 class Msg
 {
-    public string Id, Text, Answers, Who; public bool Mine, Edited; public int Room; public long At, Nr; public FileInfo_ File; public List<(string E, bool Mine, List<string> Theirs)> Likes = new();
+    public string Id, Text, Answers, Who, /* only between me and this one */ With; public bool Mine, Edited; public int Room; public long At, Nr; public FileInfo_ File; public List<(string E, bool Mine, List<string> Theirs)> Likes = new();
     public static Msg Read(JsonElement e)
     {
-        var m = new Msg { Id = e.GetProperty("id").GetString(), Text = e.GetProperty("text").GetString(), Answers = e.GetProperty("answers").GetString(), Who = e.GetProperty("who").GetString(), Mine = e.GetProperty("mine").GetBoolean(), Edited = e.GetProperty("edited").GetBoolean(), Room = e.GetProperty("room").GetInt32(), At = e.GetProperty("at").GetInt64(), Nr = e.GetProperty("nr").GetInt64() };
+        var m = new Msg { Id = e.GetProperty("id").GetString(), Text = e.GetProperty("text").GetString(), Answers = e.GetProperty("answers").GetString(), Who = e.GetProperty("who").GetString(), With = e.GetProperty("with").GetString(), Mine = e.GetProperty("mine").GetBoolean(), Edited = e.GetProperty("edited").GetBoolean(), Room = e.GetProperty("room").GetInt32(), At = e.GetProperty("at").GetInt64(), Nr = e.GetProperty("nr").GetInt64() };
         foreach (var l in e.GetProperty("likes").EnumerateArray()) m.Likes.Add((l[0].GetString(), l[1].GetBoolean(), l[2].EnumerateArray().Select(x => x.GetString()).ToList()));
         var f = e.GetProperty("file"); if (f.ValueKind == JsonValueKind.Object) m.File = new FileInfo_ { Name = f.GetProperty("name").GetString(), Hash = f.GetProperty("hash").GetString(), Size = f.GetProperty("size").GetInt64(), Picture = f.GetProperty("picture").GetBoolean() };
         return m;

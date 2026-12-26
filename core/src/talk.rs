@@ -14,15 +14,27 @@ pub fn millis() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct File { pub name: String, pub size: u64, pub hash: Hash, pub picture: bool }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Op { Say { id: Id, room: u8, at: u64, text: String, answers: Option<Id>, file: Option<File> }, Edit { id: Id, text: String }, Delete { id: Id }, Like { id: Id, emoji: String, on: bool } }
+pub enum Op { Say { id: Id, room: u8, at: u64, text: String, answers: Option<Id>, file: Option<File> }, Edit { id: Id, text: String }, Delete { id: Id }, Like { id: Id, emoji: String, on: bool },
+    /// Any of the above, but only for one of them. The others get an empty line in its place, so that everybody still agrees on how many there are.
+    Private { to: Public, #[serde(deserialize_with = "plain")] op: Box<Op> } }
+/// What is private is one of the first four, never private once more: something endless in there would eat up the memory.
+fn plain<'a, D: serde::Deserializer<'a>>(d: D) -> Result<Box<Op>, D::Error> {
+    #[derive(Deserialize)] enum Plain { Say { id: Id, room: u8, at: u64, text: String, answers: Option<Id>, file: Option<File> }, Edit { id: Id, text: String }, Delete { id: Id }, Like { id: Id, emoji: String, on: bool } }
+    Ok(Box::new(match Plain::deserialize(d)? { Plain::Say { id, room, at, text, answers, file } => Op::Say { id, room, at, text, answers, file }, Plain::Edit { id, text } => Op::Edit { id, text }, Plain::Delete { id } => Op::Delete { id }, Plain::Like { id, emoji, on } => Op::Like { id, emoji, on } }))
+}
 impl Op {
+    /// What it is about, private or not.
+    pub fn what(&self) -> &Op { match self { Op::Private { op, .. } => op, o => o } }
+    fn what_mut(&mut self) -> &mut Op { match self { Op::Private { op, .. } => op, o => o } }
+    pub fn only_for(self, to: Option<Public>) -> Op { match to { Some(to) => Op::Private { to, op: Box::new(self) }, None => self } }
     /// Things a well-behaved Alcove never sends.
-    pub fn sane(&self) -> bool { match self { Op::Say { room, text, file, .. } => *room < ROOMS && text.len() <= LONGEST * 4 && file.as_ref().is_none_or(|f| f.name.len() <= 400), Op::Edit { text, .. } => text.len() <= LONGEST * 4, Op::Delete { .. } => true, Op::Like { emoji, .. } => !emoji.is_empty() && emoji.len() <= 48 } }
+    pub fn sane(&self) -> bool { match self { Op::Say { room, text, file, .. } => *room < ROOMS && text.len() <= LONGEST * 4 && file.as_ref().is_none_or(|f| f.name.len() <= 400), Op::Edit { text, .. } => text.len() <= LONGEST * 4, Op::Delete { .. } => true, Op::Like { emoji, .. } => !emoji.is_empty() && emoji.len() <= 48, Op::Private { op, .. } => !matches!(**op, Op::Private { .. }) && op.sane() } }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Msg { pub id: Id, pub mine: bool, /// Who said it. None: I did.
-    pub who: Option<Public>, pub room: u8, pub at: u64, pub text: String, pub answers: Option<Id>, pub file: Option<File>, pub edited: bool, /// What, whether I did it, and who else.
+    pub who: Option<Public>, /// Only between me and this one.
+    pub with: Option<Public>, pub room: u8, pub at: u64, pub text: String, pub answers: Option<Id>, pub file: Option<File>, pub edited: bool, /// What, whether I did it, and who else.
     pub likes: Vec<(String, bool, Vec<Public>)>, pub nr: u64 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change { New(Id), Edited(Id), Liked(Id, String), Gone(Id) }
@@ -47,19 +59,20 @@ impl Talk {
     /// Adds something one of you did. The bool: words were taken back, so the old ones must leave the disk too.
     pub fn add(&mut self, who: Option<Public>, op: Op) -> (Option<Change>, bool) {
         if !op.sane() { self.list(who).push(Op::Delete { id: 0 }); return (None, false) }      // still counted, so both agree on how many there are
-        let (mut change, mut scrub) = (None, false);
-        match &op {
+        let (mut change, mut scrub) = (None, false); let with = match &op { Op::Private { to, .. } => Some(who.unwrap_or(*to)), _ => None };
+        match op.what() {
             Op::Say { id, room, at, text, answers, file } => if !self.known.contains(id) && !(text.is_empty() && file.is_none()) {
                 let at = (*at).min(millis() + 120_000); self.latest = self.latest.max(at); let nr = self.list(who).len() as u64 + 1;
-                let m = Msg { id: *id, mine: who.is_none(), who, room: *room, at, text: text.clone(), answers: *answers, file: file.clone(), edited: false, likes: vec![], nr }; let mut m = m; self.late.retain(|l| if l.0 == *id { m.like(l.1, &l.2, l.3); false } else { true }); let i = self.msgs.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); self.msgs.insert(i, m); self.known.insert(*id); change = Some(Change::New(*id));
+                let m = Msg { id: *id, mine: who.is_none(), who, with, room: *room, at, text: text.clone(), answers: *answers, file: file.clone(), edited: false, likes: vec![], nr }; let mut m = m; self.late.retain(|l| if l.0 == *id { m.like(l.1, &l.2, l.3); false } else { true }); let i = self.msgs.partition_point(|x| (x.at, x.id) <= (m.at, m.id)); self.msgs.insert(i, m); self.known.insert(*id); change = Some(Change::New(*id));
             },
             Op::Edit { id, text } => if let Some(m) = self.spot(*id).filter(|m| m.who == who && !text.is_empty()) { m.edited = true; if m.text != *text { m.text = text.clone(); change = Some(Change::Edited(*id)); scrub = true } },
             Op::Delete { id } => if let Some(i) = self.msgs.iter().position(|m| m.id == *id && m.who == who) { self.msgs.remove(i); self.known.remove(id); change = Some(Change::Gone(*id)); scrub = true },
-            Op::Like { id, emoji, on } => if let Some(m) = self.spot(*id) { m.like(who, emoji, *on); change = Some(Change::Liked(*id, emoji.clone())) } else if self.late.len() < 5000 { self.late.push((*id, who, emoji.clone(), *on)) },
+            Op::Like { id, emoji, on } => if let Some(m) = self.spot(*id) { if m.with.is_some() && who.is_some() && m.with != who { self.list(who).push(op); return (None, false) } m.like(who, emoji, *on); change = Some(Change::Liked(*id, emoji.clone())) } else if self.late.len() < 5000 { self.late.push((*id, who, emoji.clone(), *on)) },
+            Op::Private { .. } => {}
         }
         let list = self.list(who);
-        if scrub { let (which, new) = match &op { Op::Edit { id, text } => (*id, Some(text.clone())), Op::Delete { id } => (*id, None), _ => unreachable!() };
-            for o in list.iter_mut() { match o { Op::Say { id, text, file, .. } if *id == which => { *text = new.clone().unwrap_or_default(); if new.is_none() { *file = None } } Op::Edit { id, text } if *id == which => text.clear(), _ => {} } } }
+        if scrub { let (which, new) = match op.what() { Op::Edit { id, text } => (*id, Some(text.clone())), Op::Delete { id } => (*id, None), _ => unreachable!() };
+            for o in list.iter_mut() { match o.what_mut() { Op::Say { id, text, file, .. } if *id == which => { *text = new.clone().unwrap_or_default(); if new.is_none() { *file = None } } Op::Edit { id, text } if *id == which => text.clear(), _ => {} } } }
         list.push(op); (change, scrub)
     }
     /// The files that are still part of the conversation.
@@ -95,5 +108,15 @@ mod tests {
         // nobody can change or take back what another one said
         for (who, id) in [(a, 3), (b, 2), (a, 1), (ME, 2)] { t.add(who, Op::Edit { id, text: "x".into() }); t.add(who, Op::Delete { id }); } assert_eq!(text(&t), ["me", "a", "b"]);
         let like = |on| Op::Like { id: 1, emoji: "👍".into(), on }; t.add(a, like(true)); t.add(b, like(true)); t.add(ME, like(true)); t.add(a, like(true)); assert_eq!(t.msgs[0].likes, [("👍".to_string(), true, vec![[1; 32], [2; 32]])]); t.add(a, like(false)); assert_eq!(t.msgs[0].likes[0].2, [[2; 32]]); assert_eq!((t.heard(&[1; 32]), t.heard(&[2; 32]), t.count()), (8, 4, 16));
+    }
+    #[test] fn private_words() {
+        let (a, b) = (Some([1; 32]), Some([2; 32])); let mut t = Talk::default(); let say = |id: Id| Op::Say { id, room: 0, at: id as u64, text: "psst".into(), answers: None, file: None };
+        t.add(ME, say(1).only_for(a)); t.add(a, say(2).only_for(Some([9; 32]))); t.add(ME, say(3)); assert_eq!(t.msgs.iter().map(|m| m.with).collect::<Vec<_>>(), [a, a, None]);
+        // somebody else has no say in it
+        t.add(b, Op::Like { id: 1, emoji: "x".into(), on: true }); assert!(t.msgs[0].likes.is_empty()); t.add(a, Op::Like { id: 1, emoji: "x".into(), on: true }.only_for(a)); assert_eq!(t.msgs[0].likes.len(), 1);
+        // what was changed or taken back is not left behind
+        t.add(ME, Op::Edit { id: 1, text: "new".into() }.only_for(a)); t.add(a, Op::Delete { id: 2 }.only_for(a)); assert!(!format!("{:?}", (&t.mine[0], &t.theirs)).contains("psst")); assert_eq!(text(&t), ["new", "psst"]);
+        // it reads the same after writing, and private in private is refused
+        let o = say(5).only_for(a); let v = postcard::to_allocvec(&o).unwrap(); assert_eq!(postcard::from_bytes::<Op>(&v).unwrap(), o); let two = o.only_for(b); assert!(!two.sane() && postcard::from_bytes::<Op>(&postcard::to_allocvec(&two).unwrap()).is_err());
     }
 }

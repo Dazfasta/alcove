@@ -21,8 +21,8 @@
 3. Compare the number you both see. If it is the same, nobody sits in between.
 4. Want more friends in the room? Anybody in it presses **+** and makes a new code. Up to eight fit.
 
-- **Write**: answers, reactions, changes, search. What was written while you were away arrives when you are back.
-- **Talk** in the lounge, with noise and echo taken away. Ring those who are not there yet, with a ringtone of your own if you like.
+- **Write**: answers, reactions, changes, search. What was written while you were away arrives when you are back. Right-click somebody to write to them alone.
+- **Talk** in the lounge, with noise and echo taken away, and with push to talk or a mute key if you want them. Ring those who are not there yet, with a ringtone of your own if you like.
 - **Stream** a screen or a window with its sound. Nothing is sent until somebody watches, and several can stream at once. Rest the mouse on a friend's **LIVE** for a small picture of it first.
 - **One press to stream your game.** A game that runs shows up with a button: the game's window, the game's sound, the quality from last time.
 - **Soundboard**, and **listen together** to a song or to a program that plays one.

@@ -1,8 +1,6 @@
 """Three real windows in one room: they meet through each other, write, talk, stream, part, and come back. Run like duo.py."""
-import atexit, os, subprocess, sys, time
-from duo import P, R, do, meet, start, until
-def screen(n):
-    p = subprocess.Popen(["dbus-run-session", "--", "sh", R + "/hidden.sh", "/usr/bin/python3", "-I", R + "/tests/pattern.py", "400"], env={**os.environ, "NAME": f"pattern-{os.getpid()}-{n}", "SCREEN": "1920x1080"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); atexit.register(p.terminate); return p.stdout.readline().strip()
+import time
+from duo import P, do, meet, screen, start, until
 def talks(x): return x.startswith("true")
 meet("sv"); do("a", "say from before"); until("b", "text", lambda x: "from before" in x, "text between the first two")
 # Bo opens the door for Carl
@@ -14,7 +12,7 @@ do("a", "type I am"); do("c", "type me too"); until("b", "writes", lambda x: x =
 for r in "abc": do(r, "join")
 until("a", "them Carl", talks, "Carl is in the lounge"); until("c", "them Anna", talks, "Anna is in the lounge"); [do(r, "heard") for r in "abc"]; time.sleep(3); [until(r, "heard", lambda x: float(x) > .2, f"{r} hears the others", 15) for r in "abc"]
 do("a", "pad Ba dum tss"); [until(r, "tune", lambda x: float(x) > .05, f"{r} hears the soundboard", 15) for r in "bc"]
-one, two = screen(1), screen(2); do("a", "show " + one); [until(r, "live Anna", lambda x: x == "true", f"{r} sees that Anna streams") for r in "bc"]; do("b", "watch Anna"); do("c", "watch Anna"); [until(r, "fps", lambda x: int(x.split()[0]) > 20, f"{r} watches", 25) for r in "bc"]; until("a", "viewers", lambda x: x == "2", "two are watching"); time.sleep(1.5)
+one, two = (screen(400, "1920x1080", n)[1] for n in ("-1", "-2")); do("a", "show " + one); [until(r, "live Anna", lambda x: x == "true", f"{r} sees that Anna streams") for r in "bc"]; do("b", "watch Anna"); do("c", "watch Anna"); [until(r, "fps", lambda x: int(x.split()[0]) > 20, f"{r} watches", 25) for r in "bc"]; until("a", "viewers", lambda x: x == "2", "two are watching"); time.sleep(1.5)
 do("b", "show " + two); until("c", "live Bo", lambda x: x == "true", "two streams at once"); do("c", "watch Bo"); until("c", "fps", lambda x: "Bo" in x and int(x.split()[0]) > 20, "Carl changes to the other stream", 25); until("a", "viewers", lambda x: x == "1", "one is left with Anna"); print("   Bo still watches:", do("b", "fps")); [do(r, "shot room-" + r) for r in "abc"]
 do("c", "watch off"); do("a", "stopshow"); do("b", "stopshow"); do("c", "leave"); until("a", "them Carl", lambda x: x.startswith("false"), "Carl stood up"); [do(r, "heard") for r in "ab"]; time.sleep(1.5); until("a", "heard", lambda x: float(x) > .2, "Anna and Bo still talk", 10); do("c", "join"); until("a", "them Carl", talks, "Carl sits down again"); time.sleep(1); do("c", "heard"); until("c", "heard", lambda x: float(x) > .2, "and hears them", 15)
 # Anna removes Carl; Bo is still a friend of both

@@ -18,8 +18,8 @@ pub(crate) fn tell(v: Value, data: &[u8]) { if let Some(h) = HEAR.get() { let s 
 fn hex(h: &[u8]) -> String { h.iter().map(|b| format!("{b:02x}")).collect() }
 fn hash(s: &str) -> Option<Hash> { let mut h = [0; 32]; if s.len() != 64 || !s.is_ascii() { return None } for (i, b) in h.iter_mut().enumerate() { *b = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()? } Some(h) }
 fn id(v: &Value) -> Option<Id> { u128::from_str_radix(v.as_str()?, 16).ok() }
-fn msg(m: &Msg) -> Value { json!({ "id": format!("{:x}", m.id), "mine": m.mine, "room": m.room, "at": m.at, "text": m.text, "answers": m.answers.map(|a| format!("{a:x}")), "edited": m.edited, "nr": m.nr, "who": m.who.map(|w| hex(&w)), "likes": m.likes.iter().map(|l| json!([l.0, l.1, l.2.iter().map(|w| hex(w)).collect::<Vec<_>>()])).collect::<Vec<_>>(), "file": m.file.as_ref().map(|f| json!({ "name": f.name, "size": f.size, "hash": hex(&f.hash), "picture": f.picture })) }) }
-fn call(c: &CallState) -> Value { json!({ "inside": c.inside, "muted": c.muted, "music": c.music }) }
+fn msg(m: &Msg) -> Value { json!({ "id": format!("{:x}", m.id), "mine": m.mine, "room": m.room, "at": m.at, "text": m.text, "answers": m.answers.map(|a| format!("{a:x}")), "edited": m.edited, "nr": m.nr, "who": m.who.map(|w| hex(&w)), "with": m.with.map(|w| hex(&w)), "likes": m.likes.iter().map(|l| json!([l.0, l.1, l.2.iter().map(|w| hex(w)).collect::<Vec<_>>()])).collect::<Vec<_>>(), "file": m.file.as_ref().map(|f| json!({ "name": f.name, "size": f.size, "hash": hex(&f.hash), "picture": f.picture })) }) }
+fn call(c: &CallState) -> Value { json!({ "inside": c.inside, "muted": c.muted, "music": c.music, "deaf": c.deaf }) }
 
 fn person(p: &Person) -> Value { json!({ "who": hex(&p.who), "name": p.name, "number": p.number, "compared": p.compared, "gone": p.gone }) }
 /// How high my stream goes out right now. 0: nobody watches.
@@ -42,19 +42,23 @@ fn news(n: News) {
         News::File(h, b) => tell(json!({ "is": "file", "hash": hex(&h) }), &b), News::Progress(h, p) => tell(json!({ "is": "progress", "hash": hex(&h), "p": p }), none), News::TooBig => tell(json!({ "is": "toobig" }), none),
         News::Call(w, c) => { if !c.inside { voice::gone(&w) } tell(json!({ "is": "call", "who": hex(&w), "call": call(&c) }), none) } News::Ping(w, p) => tell(json!({ "is": "ping", "who": hex(&w), "ms": p }), none), News::Ring(w, y) => tell(json!({ "is": "ring", "who": hex(&w), "on": y }), none), News::Speaks(w, l) => tell(json!({ "is": "speaks", "who": hex(&w), "level": l }), none),
         News::Show(w, s) => tell(json!({ "is": "show", "who": hex(&w), "show": s.map(|s| json!({ "height": s.height, "fps": s.fps, "sound": s.sound })) }), none), News::Watch(h, all) => tell(json!({ "is": "watch", "height": h, "all": all.iter().map(|w| hex(w)).collect::<Vec<_>>() }), none), News::Key => tell(json!({ "is": "key" }), none),
-        News::Playing(w, g) => tell(json!({ "is": "playing", "who": hex(&w), "name": g.as_ref().map(|g| g.name.clone()) }), g.as_ref().map_or(none, |g| &g.icon)), News::Peek(w) => tell(json!({ "is": "wantpeek", "who": hex(&w) }), none), News::Peeked(w, b) => tell(json!({ "is": "peeked", "who": hex(&w) }), &b),
+        News::Playing(w, g) => tell(json!({ "is": "playing", "who": hex(&w), "name": g.as_ref().map(|g| g.name.clone()) }), g.as_ref().map_or(none, |g| &g.icon)), News::Peek(w) => tell(json!({ "is": "wantpeek", "who": hex(&w) }), none), News::CanPrivate(w) => tell(json!({ "is": "canprivate", "who": hex(&w) }), none), News::Reached(w, n) => tell(json!({ "is": "reached", "who": hex(&w), "nr": n }), none), News::Look(w, b) => tell(json!({ "is": "look", "who": w.map(|w| hex(&w)) }), &b), News::Peeked(w, b) => tell(json!({ "is": "peeked", "who": hex(&w) }), &b),
     }
 }
 
 /// What goes with my stream. None: nothing. 0: everything the computer plays. Otherwise: one program, the game.
 #[cfg(windows)] static STREAM_SOUND: Mutex<Option<u32>> = Mutex::new(None);
 fn wish(v: &Value, data: &[u8]) -> Option<Do> {
+    // for one of them only. If it is not clear for whom, nothing is sent at all
+    let d = wish_all(v, data)?; match &v["to"] { Value::Null => Some(d), to => Some(Do::Private(hash(to.as_str()?)?, Box::new(d))) }
+}
+fn wish_all(v: &Value, data: &[u8]) -> Option<Do> {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string(); let n = |k: &str| v[k].as_u64(); let b = |k: &str| v[k].as_bool().unwrap_or(false);
     Some(match v["do"].as_str()? {
         "name" => Do::Name(s("text")), "color" => Do::Color(n("n")? as u8), "invite" => Do::Invite, "join" => Do::Join(Code::read(&s("text"))?), "stop" => Do::Stop, "compared" => Do::Compared(hash(&s("who"))?, b("on")), "forget" => Do::Forget(if v["who"].is_string() { Some(hash(&s("who"))?) } else { None }), "back" => Do::Back(hash(&s("who"))?),
         "say" => Do::Say { room: n("room")? as u8, text: s("text"), answers: id(&v["answers"]) }, "send" => Do::Send { room: n("room")? as u8, name: s("name"), bytes: Arc::new(data.to_vec()), picture: b("picture") }, "edit" => Do::Edit(id(&v["id"])?, s("text")), "delete" => Do::Delete(id(&v["id"])?), "like" => Do::Like(id(&v["id"])?, s("emoji")),
-        "typing" => Do::Typing(b("on")), "ring" => Do::Ring(hash(&s("who"))?, b("on")), "want" => Do::Want(hash(&s("hash"))?), "call" => Do::Call(CallState { inside: b("inside"), muted: b("muted"), music: v["music"].as_str().map(str::to_string) }),
-        "show" => Do::Show(n("height").map(|h| Show { height: h as u32, fps: n("fps").unwrap_or(60) as u32, sound: b("sound") })), "playing" => Do::Playing(v["name"].as_str().map(|n| alcove_core::node::Game { name: n.to_string(), icon: data.to_vec() })), "peekat" => Do::Peek(hash(&s("who"))?), "peeked" => Do::Peeked(hash(&s("who"))?, Arc::new(data.to_vec())), "watch" => Do::Watch(hash(&s("who"))?, n("height").unwrap_or(0) as u32), _ => return None,
+        "typing" => Do::Typing(b("on")), "ring" => Do::Ring(hash(&s("who"))?, b("on")), "want" => Do::Want(hash(&s("hash"))?), "call" => Do::Call(CallState { inside: b("inside"), muted: b("muted"), deaf: b("deaf"), music: v["music"].as_str().map(str::to_string) }),
+        "show" => Do::Show(n("height").map(|h| Show { height: h as u32, fps: n("fps").unwrap_or(60) as u32, sound: b("sound") })), "playing" => Do::Playing(v["name"].as_str().map(|n| alcove_core::node::Game { name: n.to_string(), icon: data.to_vec() })), "wear" => Do::Look(Arc::new(data.to_vec())), "peekat" => Do::Peek(hash(&s("who"))?), "peeked" => Do::Peeked(hash(&s("who"))?, Arc::new(data.to_vec())), "watch" => Do::Watch(hash(&s("who"))?, n("height").unwrap_or(0) as u32), _ => return None,
     })
 }
 unsafe fn bytes<'a>(p: *const u8, n: usize) -> &'a [u8] { if p.is_null() || n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(p, n) } } }
@@ -87,6 +91,7 @@ fn safely<R>(or: R, f: impl FnOnce() -> R) -> R { std::panic::catch_unwind(std::
 fn sound(v: &Value) -> Option<i32> {
     let b = |k: &str| v[k].as_bool().unwrap_or(false); match v["do"].as_str()? {
         "voice" => if b("on") { let air = NODE.lock().unwrap().as_ref().map(|r| r.node.air.clone()); Some(!air.is_some_and(voice::on) as i32) } else { voice::off(); Some(0) },
+        /* for tests: a line that carries only this many kilobits */ "thin" => { alcove_core::film::THIN.store(v["kbit"].as_u64()? as u32, std::sync::atomic::Ordering::Relaxed); Some(0) }
         "mute" => { voice::mute(b("on")); Some(0) } "deafen" => { voice::deafen(b("on")); Some(0) } "volume" => { let x = v["v"].as_f64()? as f32; match v["who"].as_str().and_then(hash) { Some(w) => voice::one(w, x), None => voice::volume(v["which"].as_str()?, x) } Some(0) }
         #[cfg(windows)] "look" => { let on = b("on"); if on { Some(!hash(v["who"].as_str()?).is_some_and(stream::look) as i32) } else { stream::away(); Some(0) } }
         #[cfg(windows)] "size" => { let n = |k: &str| v[k].as_f64().unwrap_or(0.0); stream::size(n("w") as u32, n("h") as u32, n("scale") as f32); Some(0) }
@@ -111,7 +116,7 @@ fn sound(v: &Value) -> Option<i32> {
 /// New versions: `look` and `fetch` take as long as the internet does, so the window asks on a thread of its own.
 fn ask(v: &Value) -> Option<Value> { use alcove_core::update; let dir = || std::path::PathBuf::from(v["dir"].as_str().unwrap_or(".")); match v["do"].as_str()? {
     "version" => Some(json!(update::VERSION)), "percent" => Some(json!(update::percent())),
-    "newer" => Some(match update::look(&dir()) { Ok(n) => json!({ "version": n }), Err(e) => json!({ "wrong": e }) }), "fetch" => Some(match update::fetch(&dir()) { Ok(f) => json!({ "file": f.to_string_lossy() }), Err(e) => json!({ "wrong": e }) }), #[cfg(windows)] "apps" => Some(hear::apps()), #[cfg(windows)] "shown" => { use std::sync::atomic::Ordering::Relaxed; Some(json!([stream::SHOWN.swap(0, Relaxed), stream::TALL.load(Relaxed), stream::BROAD.load(Relaxed)])) } _ => None } }
+    "newer" => Some(match update::look(&dir()) { Ok(n) => json!({ "version": n }), Err(e) => json!({ "wrong": e }) }), "fetch" => Some(match update::fetch(&dir()) { Ok(f) => json!({ "file": f.to_string_lossy() }), Err(e) => json!({ "wrong": e }) }), #[cfg(windows)] "apps" => Some(hear::apps()), #[cfg(windows)] "shown" => { use std::sync::atomic::Ordering::Relaxed; Some(json!([stream::SHOWN.swap(0, Relaxed), stream::TALL.load(Relaxed), stream::BROAD.load(Relaxed), stream::HEAVY.swap(false, Relaxed)])) } _ => None } }
 /// Something to stream: a GraphicsCaptureItem from Windows' own dialog. 0: fine.
 /// # Safety
 /// `item` is one, or null for the main screen.

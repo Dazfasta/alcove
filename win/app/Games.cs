@@ -13,8 +13,10 @@ using Windows.Storage.FileProperties;
 using Windows.Storage.Streams;
 namespace Alcove;
 
-/// <summary>Is a game running? A game is what lies in a Steam library, or what Windows itself counts as a game (the list
-/// the Game Bar uses). Only programs with a window are looked at, and nothing of it leaves this computer.</summary>
+/// <summary>Is a game running? Where it came from does not matter: a Steam library, the list Windows itself has of games
+/// (the one the Game Bar uses), the files games are made of lying beside the program, or a program that fills the screen and
+/// draws with the graphics card. Only programs with a window are looked at, and nothing of it leaves
+/// this computer.</summary>
 static class Games
 {
     public record Game(string Name, string Exe, IntPtr Window, uint Pid);
@@ -47,7 +49,7 @@ static class Games
             foreach (var f in Directory.GetFiles(m.Groups[1].Value, "appmanifest_*.acf"))
             {
                 var t = File.ReadAllText(f); if (!string.Equals(Regex.Match(t, "\"installdir\"\\s+\"([^\"]*)\"").Groups[1].Value, m.Groups[2].Value, StringComparison.OrdinalIgnoreCase)) continue;
-                var n = Regex.Match(t, "\"name\"\\s+\"([^\"]*)\"").Groups[1].Value; return n.StartsWith("Steam") ? null : n;
+                var n = Regex.Match(t, "\"name\"\\s+\"([^\"]*)\"").Groups[1].Value; return n.StartsWith("Steamworks") ? null : n;
             }
             return null;
         }
@@ -59,14 +61,64 @@ static class Games
     public static Game Running()
     {
         if (Environment.GetEnvironmentVariable("ALCOVE_GAME") is string test && test.Length > 0) { var p = test.Split('|'); return File.Exists(p[0]) ? new Game(p[1], p.Length > 2 ? p[2] : p[0], IntPtr.Zero, 0) : null; }
-        Known(); Game found = null; var me = (uint)Environment.ProcessId;
+        Known(); Game found = null;
+        Windows_((w, pid, exe) =>
+        {
+            string name = null;
+            if (!IsBeside(exe)) { name = Name(exe); if (name == null && (seen.Contains((pid, exe)) || Made(exe) || FillsAndDraws(w, pid))) { seen.Add((pid, exe)); name = FolderName(exe); } }
+            if (name == null) return true; found = new Game(name, exe, w, pid); return false;
+        });
+        return found;
+    }
+    /// <summary>Programs that start games or live beside them, and ones that fill the screen without being games.</summary>
+    static readonly string[] Beside = { "launcher", "helper", "crashre", "crashpad", "crashhand", "crashdump", "crashsend", "unitycrash", "setup", "unins", "install", "redist", "updat", "report", "service", "anticheat", "overlay", "battle.net", "epicgames", "eadesktop", "ea app", "ubisoft", "galaxyclient", "gog galaxy", "rockstar", "socialclub", "webview", "discord", "spotify", "applicationframehost", "textinputhost", "searchhost", "shellexperiencehost" };
+    /// <summary>The same, but only as the whole name: "Crash Bandicoot" and "SteamWorld Dig" are games.</summary>
+    static readonly string[] Itself = { "steam", "agent", "upc", "explorer", "crash", "galaxy", "chrome", "chromium", "msedge", "firefox", "librewolf", "brave", "opera", "vivaldi", "vlc", "mpv", "mpc-hc64", "mpc-be64", "obs64", "powerpnt" };
+    static bool IsBeside(string exe) { var n = Path.GetFileNameWithoutExtension(exe).ToLowerInvariant(); return Array.Exists(Beside, b => n.Contains(b)) || Array.IndexOf(Itself, n) >= 0 || exe.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase); }
+    /// <summary>".../Some Game/bin/x64/game.exe" is "Some Game".</summary>
+    static string FolderName(string exe)
+    {
+        var up = new List<string>((Path.GetDirectoryName(exe) ?? "").Split('\\', StringSplitOptions.RemoveEmptyEntries));
+        while (up.Count > 0)
+        {
+            var d = up[^1]; up.RemoveAt(up.Count - 1); var l = d.ToLowerInvariant();
+            if (l == "binaries") { if (up.Count > 0) up.RemoveAt(up.Count - 1); continue; }
+            if (Array.IndexOf(new[] { "bin", "bin64", "bin32", "win64", "win32", "x64", "x86", "retail", "_retail_", "game", "shipping", "release", "dx11", "dx12", "wingdk", "content" }, l) >= 0) continue;
+            if (l.EndsWith(":") || Array.IndexOf(new[] { "games", "game files", "program files", "program files (x86)", "epic games", "gog games", "xboxgames", "common", "steamapps", "downloads", "desktop", "documents" }, l) >= 0) break;
+            var clean = d.Split('[', '(')[0].Replace('_', ' ').Replace('.', ' ').Trim(); if (clean.Length > 0) return clean;
+        }
+        return Path.GetFileNameWithoutExtension(exe);
+    }
+    /// <summary>The files games are made of: an engine or a store's own library beside the program.</summary>
+    static bool Made(string exe)
+    {
+        var d = Path.GetDirectoryName(exe); if (d == null) return false;
+        foreach (var f in new[] { "UnityPlayer.dll", "steam_api64.dll", "steam_api.dll", "EOSSDK-Win64-Shipping.dll", "bink2w64.dll" }) if (File.Exists(Path.Combine(d, f))) return true;
+        return Regex.IsMatch(d, @"\\Binaries\\(Win64|WinGDK)$", RegexOptions.IgnoreCase) && Directory.Exists(Path.Combine(d, @"..\..\..\Engine"));
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Box { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] struct Monitor_ { public int Size; public Box All, Work; public int Flags; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Box b);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr m, ref Monitor_ info);
+    static bool FillsAndDraws(IntPtr w, uint pid)
+    {
+        var i = new Monitor_ { Size = Marshal.SizeOf<Monitor_>() }; if (!GetWindowRect(w, out var r) || !GetMonitorInfoW(MonitorFromWindow(w, 2), ref i) || r.L > i.All.L || r.T > i.All.T || r.R < i.All.R || r.B < i.All.B) return false;
+        try { foreach (ProcessModule m in Process.GetProcessById((int)pid).Modules) if (Regex.IsMatch(m.ModuleName, @"^(d3d9|d3d11|d3d12|opengl32|vulkan-1)\.dll$", RegexOptions.IgnoreCase)) return true; } catch { }
+        return false;
+    }
+    static void Windows_(Func<IntPtr, uint, string, bool> one)
+    {
+        var me = (uint)Environment.ProcessId;
         EnumWindows((w, _) =>
         {
             if (!IsWindowVisible(w) || GetWindow(w, 4) != IntPtr.Zero || GetWindowTextLength(w) == 0) return true; GetWindowThreadProcessId(w, out var pid); if (pid == me) return true;
-            var exe = Path_(pid); if (exe.Length == 0 || Name(exe) is not string name) return true; found = new Game(name, exe, w, pid); return false;
+            var exe = Path_(pid); return exe.Length == 0 || one(w, pid, exe);
         }, IntPtr.Zero);
-        return found;
     }
+    /// <summary>Found by filling the screen once: still a game when it is minimised to press the button. Windows gives the number of
+    /// a program that has ended to the next one, so the file has to be the same too.</summary>
+    static readonly HashSet<(uint, string)> seen = new();
     /// <summary>The game's own icon, small enough to send. Empty when Windows will not say.</summary>
     public static async Task<byte[]> Picture(string exe)
     {

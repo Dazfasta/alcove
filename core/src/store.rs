@@ -54,6 +54,14 @@ impl Store {
     pub fn me(&self) -> Result<Self_> { match fs::read(self.dir.join("me")) { Ok(b) => { let b = self.unseal("me", &b)?; if let Ok(m) = postcard::from_bytes(&b) { return Ok(m) } let o: Old = postcard::from_bytes(&b)?; Ok(Self_ { seed: o.seed, name: o.name, color: o.color, pals: o.buddy.into_iter().map(|b| (b.inviter, b)).map(|(b_inviter, b)| Pal { b, from: 0, fresh: false, given: false, was: b_inviter, gone: false }).collect(), ..Default::default() }) } Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()), Err(_) => { let m = Self_ { seed: *Me::new().seed(), ..Default::default() }; self.save(&m)?; Ok(m) } } }
     pub fn save(&self, m: &Self_) -> Result<()> { write(&self.dir.join("me"), &self.seal("me", &postcard::to_allocvec(m)?)) }
 
+    /// Who has an Alcove that knows private messages.
+    pub fn able(&self) -> Vec<Public> { fs::read(self.dir.join("able")).ok().and_then(|b| self.unseal("able", &b).ok()).and_then(|b| postcard::from_bytes(&b).ok()).unwrap_or_default() }
+    pub fn keep_able(&self, v: &Vec<Public>) -> Result<()> { write(&self.dir.join("able"), &self.seal("able", &postcard::to_allocvec(v)?)) }
+    /// The picture of somebody, or of me. Empty when there is none.
+    fn look_at(&self, w: Option<&Public>) -> (PathBuf, String) { let n = format!("look-{}", w.map_or("me".into(), |w| crate::update::hex(w))); (self.dir.join(&n), n) }
+    pub fn look(&self, w: Option<&Public>) -> Vec<u8> { let (p, n) = self.look_at(w); fs::read(p).ok().and_then(|b| self.unseal(&n, &b).ok()).unwrap_or_default() }
+    pub fn keep_look(&self, w: Option<&Public>, b: &[u8]) -> Result<()> { let (p, n) = self.look_at(w); if b.is_empty() { let _ = fs::remove_file(p); return Ok(()) } write(&p, &self.seal(&n, b)) }
+
     /// A code that is waiting for its friend, so that it still works after a restart. The bool: did we make it?
     /// A test friend is about to come: the code that waits for a real one is put away. The file also says, after a crash, that there was one.
     pub fn aside(&self) -> Result<()> { let p = self.dir.join("code"); write(&self.dir.join("trying"), &fs::read(&p).unwrap_or_default())?; let _ = fs::remove_file(p); Ok(()) }

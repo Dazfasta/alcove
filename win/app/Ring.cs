@@ -43,7 +43,7 @@ class Ring
     public void Rung(string w, bool on)
     {
         if (!on) { if (from == w) Missed(); else if (Less(w)) Say("{} cannot talk right now", win.NameOf(w)); return; }
-        var m = win.Of(w); if (call.Inside || from != null || m == null) return; from = w; name.Text = m.Name_; seat.Child = new Face(88, m.Color) { Name_ = m.Name_ }; All.Visibility = Visibility.Visible; Arrive(All, 0); yes.Focus(FocusState.Programmatic); Clock(); Play(); win.Notify(w, "is ringing you");
+        var m = win.Of(w); if (call.Inside || from != null || m == null) return; from = w; name.Text = m.Name_; seat.Child = new Face(88, m.Color) { Name_ = m.Name_, Who = w }; All.Visibility = Visibility.Visible; Arrive(All, 0); yes.Focus(FocusState.Programmatic); Clock(); Play(); win.Notify(w, "is ringing you");
     }
     /// <summary>It stops ringing here, whatever the reason.</summary>
     public string Quiet() { var w = from; if (w == null) return null; from = null; t.Stop(); Sound.RingOff(); All.Visibility = Visibility.Collapsed; return w; }

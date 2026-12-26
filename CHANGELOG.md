@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.3
+
+- **Push to talk** and a **mute key** that work inside games, for those who want them, on Linux and Windows. Both are off unless you turn them on: Settings → Sound
+- **A stream that holds up on a weak network**: it gets smaller, or shows fewer pictures a second, instead of stuttering, and comes back when the network does
+- **A stream closer to now.** A picture is only made when it can leave, so none of them waits in line behind older ones. In our tests the longest stop on a slow line went from 0.39 seconds to 0.1, and at home from 0.18 to 0.1
+- **The picture stays clean.** A short hiccup on Wi-Fi could leave a stream smeared until you looked away and back
+- **Finds your games by itself**, wherever they came from: Steam, Lutris, a launcher or just a folder, on Linux and Windows
+- **Long conversations are light.** What you see is drawn, and more comes by itself when you scroll up. What you are reading stays where it is when somebody writes, and something very old opens at once from the search
+- **Tidier window**: click the name at the top left to see everybody in the room, and ring them from the row of the lounge. Donate has its place at the top
+- **Private messages**: right-click somebody and choose "Send a private message". Only the two of you get it, also when more are in the room. Both need this version
+- **Your own picture**: choose one in the settings and the others see it beside your name, everywhere. It goes straight to your friends, encrypted like everything else
+- Crossed headphones beside a name show that somebody has turned off all sound, you too. Before, only a muted microphone showed
+- Windows: a stream is drawn without waiting for the screen, so it runs evenly on a computer without a strong graphics card. One that still cannot keep up asks for a lower quality by itself
+- Linux: the list of sounds for a stream also has the programs that are quiet right now
+- Linux: the sound of a game is found when the game talks to PipeWire directly, too
+- Linux: a sharper stream from a screen that shows more than 60 pictures a second
+- Linux: the call goes on when the sound system stumbles, or the headset is pulled out
+- **Linux: everybody is heard when you go in with your microphone off.** Before, nothing came out of your speakers
+- **Linux: your friends go on hearing you when you change microphone** in the middle of a call, or plug the headset in again
+- Linux: a friend who talked just as you went in could stay silent for the whole call
+- **No microphone? You can still go into the lounge and listen.** Plug one in and you are heard
+- Sitting alone in the lounge costs next to nothing
+- Friends behind difficult routers find each other more surely
+
 ## 0.0.2
 
 - **Ring your friends.** The phone at the top rings everybody who is not in the lounge yet. They see who it is, and answer or decline. The ringtone is Alcove's own, a sound of yours, or none: Settings → Sound. Those who ring and those who are rung both need 0.0.2
